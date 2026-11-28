@@ -46,6 +46,7 @@ class EditorFirmaModal extends StatefulWidget {
 	final Uint8List imagenVistoBuenoBytes;
 	final String nombreFirmante;
 	final String dniFirmante;
+	final Future<bool> Function(BuildContext, Map<String, dynamic>)? alConfirmar;
 	final String? rutaArchivoOriginal; // <-- NUEVO PARÁMETRO
 
 	const EditorFirmaModal({
@@ -56,7 +57,8 @@ class EditorFirmaModal extends StatefulWidget {
 		required this.imagenVistoBuenoBytes,
 		required this.nombreFirmante,
 		required this.dniFirmante,
-		this.rutaArchivoOriginal, // <-- NUEVO
+		this.alConfirmar,
+		this.rutaArchivoOriginal,
 	});
 
 	@override
@@ -115,7 +117,6 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 		imagenFirmaBytes: widget.imagenFirmaBytes, imagenVistoBuenoBytes: widget.imagenVistoBuenoBytes,
 		anchoFirma: _ladoVb, altoFirma: _ladoVb, ladoImagen: _lado,
 	);
-	bool _modoManual = true;
 	bool _procesando = false;
 	bool _foliarDocumento = false;
 	bool _documentoYaFirmado = false;
@@ -126,7 +127,6 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 	static const double _anchoFirma = ConfigSelloFirma.anchoFirma;
 	static const double _altoFirma = ConfigSelloFirma.altoFirma;
 	static const double _lado = ConfigSelloFirma.ladoImagen;
-	static const double _margen = ConfigSelloFirma.margen;
 	static const double _anchoCorrelativo = ConfigSelloFirma.anchoCorrelativo;
 	static const double _altoCorrelativo = ConfigSelloFirma.altoCorrelativo;
 
@@ -134,11 +134,9 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 	int _paginaFirma = 1;
 	int _totalPaginas = 1;
 	List<Size> _tamanos = const [];
-	PosicionFirma _posicionAuto = PosicionFirma.abajoIzquierda;
 
 	Uint8List _documentoUnido = Uint8List(0);
 	List<DocumentoReferencial> _referenciales = [];
-	Offset? _posicionAutoElegida;
 
 	String _motivoSeleccionado = '';
 	String? _cargoSeleccionado;
@@ -221,7 +219,6 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 		_direccionOficina = JsonStorage.getString('firma_direccion_oficina') ?? '';
 
 		_esModoVistoBueno = false;
-		_modoManual = true;
 		_foliarDocumento = true;
 	}
 
@@ -239,17 +236,13 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 					_motivoSeleccionado = _motivosVbDisponibles.isNotEmpty ? _motivosVbDisponibles.first : 'Visto bueno';
 				}
 				_foliarDocumento = false;
-				_modoManual = false;
-				_posicionAuto = PosicionFirma.abajoIzquierda;
 			} else {
 				if (!_motivosFirmaDisponibles.contains(_motivoSeleccionado)) {
 					_motivoSeleccionado = _motivosFirmaDisponibles.isNotEmpty ? _motivosFirmaDisponibles.first : '';
 				}
 				_foliarDocumento = true;
-				_modoManual = true;
 			}
 			_posicionPorcentual = null;
-			_posicionAutoElegida = null;
 			_posicionCorrelativo = null;
 		});
 	}
@@ -294,65 +287,69 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 		}
 	}
 
-	Future<void> _agregarReferencial() async {
-		setState(() => _procesando = true);
-		bool yaFirmado = false;
-		try {
-			yaFirmado = await ApiService().estaFirmado(pdfBytes: widget.pdfBytes, nombreArchivo: widget.nombreArchivo);
-		} catch (e) {
-			debugPrint('Error verificando firma: $e');
-		} finally {
-			setState(() => _procesando = false);
-		}
+	// Future<void> _agregarReferencial() async {
+	// 	setState(() => _procesando = true);
+	// 	bool yaFirmado = false;
+	// 	try {
+	// 		yaFirmado = await ApiService().estaFirmado(pdfBytes: widget.pdfBytes, nombreArchivo: widget.nombreArchivo);
+	// 	} catch (e) {
+	// 		debugPrint('Error verificando firma: $e');
+	// 	} finally {
+	// 		setState(() => _procesando = false);
+	// 	}
 
-		if (yaFirmado && mounted) {
-			final anchoModal = MediaQuery.of(context).size.width * 0.6;
-			final confirmar = await showDialog<bool>(
-				context: context,
-				barrierDismissible: false,
-				builder: (ctx) => AlertDialog(
-					shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(ctx.radiusLg)),
-					insetPadding: const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
-					content: SizedBox(
-						width: anchoModal,
-						child: Column(
-							mainAxisSize: MainAxisSize.min,
-							children: [
-								Icon(Icons.warning_amber_rounded, color: ctx.errorRed, size: 48),
-								const SizedBox(height: 16),
-								Text('Documento ya firmado', style: TextStyle(fontWeight: FontWeight.bold, color: ctx.errorRed, fontSize: 20), textAlign: TextAlign.center),
-								const SizedBox(height: 12),
-								Text('El documento actual ya contiene firmas digitales.', style: TextStyle(fontWeight: FontWeight.bold, color: ctx.textDark, fontSize: 14), textAlign: TextAlign.center),
-								const SizedBox(height: 12),
-								Text('Si añades un documento referencial, el sistema reconstruirá el PDF y **perderás todas las firmas existentes**. Esta acción no se puede deshacer.', style: TextStyle(color: ctx.textGrey, fontSize: 13), textAlign: TextAlign.center),
-							],
-						),
-					),
-					actionsPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-					actions: [
-						Row(
-							mainAxisAlignment: MainAxisAlignment.end,
-							children: [
-								TextButton(onPressed: () => Navigator.pop(ctx, false), style: TextButton.styleFrom(foregroundColor: ctx.textGrey), child: const Text('Cancelar')),
-								const SizedBox(width: 12),
-								ElevatedButton(onPressed: () => Navigator.pop(ctx, true), style: ElevatedButton.styleFrom(backgroundColor: ctx.errorRed), child: const Text('Añadir y perder firmas')),
-							],
-						),
-					],
-				),
-			);
-			if (confirmar != true) return;
-		}
+	// 	if (yaFirmado && mounted) {
+	// 		final anchoModal = MediaQuery.of(context).size.width * 0.6;
+	// 		final confirmar = await showDialog<bool>(
+	// 			context: context,
+	// 			barrierDismissible: false,
+	// 			builder: (ctx) => AlertDialog(
+	// 				shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(ctx.radiusLg)),
+	// 				insetPadding: const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
+	// 				content: SizedBox(
+	// 					width: anchoModal,
+	// 					child: Column(
+	// 						mainAxisSize: MainAxisSize.min,
+	// 						children: [
+	// 							Icon(Icons.warning_amber_rounded, color: ctx.errorRed, size: 48),
+	// 							const SizedBox(height: 16),
+	// 							Text('Documento ya firmado', style: TextStyle(fontWeight: FontWeight.bold, color: ctx.errorRed, fontSize: 20), textAlign: TextAlign.center),
+	// 							const SizedBox(height: 12),
+	// 							Text('El documento actual ya contiene firmas digitales.', style: TextStyle(fontWeight: FontWeight.bold, color: ctx.textDark, fontSize: 14), textAlign: TextAlign.center),
+	// 							const SizedBox(height: 12),
+	// 							Text('Si añades un documento referencial, el sistema reconstruirá el PDF y **perderás todas las firmas existentes**. Esta acción no se puede deshacer.', style: TextStyle(color: ctx.textGrey, fontSize: 13), textAlign: TextAlign.center),
+	// 						],
+	// 					),
+	// 				),
+	// 				actionsPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+	// 				actions: [
+	// 					Row(
+	// 						mainAxisAlignment: MainAxisAlignment.end,
+	// 						children: [
+	// 							TextButton(onPressed: () => Navigator.pop(ctx, false), style: TextButton.styleFrom(foregroundColor: ctx.textGrey), child: const Text('Cancelar')),
+	// 							const SizedBox(width: 12),
+	// 							ElevatedButton(onPressed: () => Navigator.pop(ctx, true), style: ElevatedButton.styleFrom(backgroundColor: ctx.errorRed), child: const Text('Añadir y perder firmas')),
+	// 						],
+	// 					),
+	// 				],
+	// 			),
+	// 		);
+	// 		if (confirmar != true) return;
+	// 	}
 
-		final result = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['pdf'], withData: true);
-		if (result != null && result.files.single.bytes != null) {
-			setState(() {
-				_panelLateral = _PanelLateral.referenciales;
-				_referenciales.add(DocumentoReferencial(id: DateTime.now().millisecondsSinceEpoch.toString(), nombre: result.files.single.name, bytes: result.files.single.bytes!));
-				_actualizarDocumentoUnido();
-			});
-		}
-	}
+	// 	final result = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['pdf'], withData: true);
+	// 	if (result != null && result.files.single.bytes != null) {
+	// 		setState(() {
+	// 			_panelLateral = _PanelLateral.referenciales;
+	// 			_referenciales.add(DocumentoReferencial(id: DateTime.now().millisecondsSinceEpoch.toString(), nombre: result.files.single.name, bytes: result.files.single.bytes!));
+	// 			_actualizarDocumentoUnido();
+	// 		});
+	// 	}
+	// }
+
+
+
+
 
 	void _eliminarReferencial(String id) {
 		setState(() {
@@ -524,47 +521,6 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 		}
 	}
 
-	void _colocarAutomatico() {
-		if (_tamanos.isEmpty) return;
-		final n = _totalPaginas;
-		final s = _tamanos[n - 1];
-		if (_esModoVistoBueno) _posicionAuto = PosicionFirma.abajoIzquierda;
-		final izq = _margen / s.width;
-		final cen = (1 - _anchoFirma / s.width) / 2;
-		final der = 1 - (_anchoFirma + _margen) / s.width;
-		final arr = _margen / s.height;
-		final aba = 1 - (_altoFirma + _margen) / s.height;
-		final pos = switch (_posicionAuto) {
-			PosicionFirma.arribaIzquierda => Offset(izq, arr),
-			PosicionFirma.arribaCentro => Offset(cen, arr),
-			PosicionFirma.arribaDerecha => Offset(der, arr),
-			PosicionFirma.abajoIzquierda => Offset(izq, aba),
-			PosicionFirma.abajoCentro => Offset(cen, aba),
-			PosicionFirma.abajoDerecha => Offset(der, aba),
-		};
-		setState(() {
-			_modoManual = false;
-			_paginaFirma = 1;
-			_paginaCtrl.text = '1';
-			_posicionPorcentual = _limitar(pos, 1);
-			_posicionAutoElegida = _posicionPorcentual;
-		});
-		_irAPagina(1);
-	}
-
-	void _elegirPosicionAuto(PosicionFirma p) {
-		_posicionAuto = p;
-		_colocarAutomatico();
-	}
-
-	void _colocarManual() {
-		setState(() {
-			_modoManual = true;
-			_posicionPorcentual = null;
-			_posicionAutoElegida = null;
-		});
-	}
-
 	void _alSoltar(DragTargetDetails<Uint8List> details) {
 		if (!_pdfController.isReady || _tamanos.isEmpty) return;
 		final box = _stackKey.currentContext?.findRenderObject() as RenderBox?;
@@ -661,7 +617,18 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 		});
 	}
 
+	Future<void> _entregarConfirmacion(Map<String, dynamic> datos) async {
+		final confirmar = widget.alConfirmar;
+		if (confirmar == null) {
+			Navigator.of(context).pop(datos);
+			return;
+		}
+		final exito = await confirmar(context, datos);
+		if (mounted && exito) Navigator.of(context).pop(datos);
+	}
+
 	Future<void> _confirmar() async {
+		if (_procesando) return;
 		if (_anexoSeleccionado != null) return;
 		if (_cargandoAnexos || _reinicioPendiente) return;
 		if (_esModoVistoBueno ? !_hayVb : _posicionPorcentual == null) return;
@@ -747,13 +714,15 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 						final url = _urlAnexos!;
 						final rectQr = Rect.fromLTWH(xBox + QrVisual.margen, yBox + QrVisual.alto - QrVisual.margen - QrVisual.ladoQr, QrVisual.ladoQr, QrVisual.ladoQr);
 						page.graphics.drawImage(sf.PdfBitmap(datosQr.buffer.asUint8List()), rectQr);
-						var fuente = sf.PdfStandardFont(sf.PdfFontFamily.helvetica, QrVisual.fuenteUrl);
+						var fuente = sf.PdfStandardFont(sf.PdfFontFamily.helvetica, QrVisual.fuenteUrl, style: sf.PdfFontStyle.bold);
 						final anchoTexto = fuente.measureString(url).width;
 						if (anchoTexto > QrVisual.anchoUrl) {
-							fuente = sf.PdfStandardFont(sf.PdfFontFamily.helvetica, QrVisual.fuenteUrl * QrVisual.anchoUrl / anchoTexto);
+							fuente = sf.PdfStandardFont(sf.PdfFontFamily.helvetica, QrVisual.fuenteUrl * QrVisual.anchoUrl / anchoTexto, style: sf.PdfFontStyle.bold);
 						}
 						final medida = fuente.measureString(url);
 						final rectUrl = Rect.fromLTWH(xBox + QrVisual.xUrl, yBox + QrVisual.alto - QrVisual.margen - QrVisual.margenInferiorUrl - medida.height, medida.width, medida.height);
+						final fuenteTitulo = sf.PdfStandardFont(sf.PdfFontFamily.helvetica, fuente.size);
+						page.graphics.drawString(QrVisual.titulo, fuenteTitulo, brush: sf.PdfSolidBrush(sf.PdfColor(0, 0, 0)), bounds: Rect.fromLTWH(xBox + QrVisual.xUrl, rectUrl.top - fuenteTitulo.measureString(QrVisual.titulo).height, QrVisual.anchoUrl, fuenteTitulo.measureString(QrVisual.titulo).height));
 						page.graphics.drawString(url, fuente, brush: sf.PdfSolidBrush(sf.PdfColor(0, 0, 0)), bounds: rectUrl);
 						page.annotations.add(sf.PdfUriAnnotation(bounds: rectUrl, uri: url));
 						page.annotations.add(sf.PdfUriAnnotation(bounds: rectQr, uri: url));
@@ -779,7 +748,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 				final List<int> resultado = await document.save();
 				document.dispose();
 				if (!mounted) return;
-				Navigator.of(context).pop({'pdfBytes': Uint8List.fromList(resultado), 'requiereFirma': false, 'anexosPendientes': List<File>.from(_anexosPendientes), 'sesionAnexos': _sesionAnexos, 'urlAnexos': _urlAnexos});
+				await _entregarConfirmacion({'pdfBytes': Uint8List.fromList(resultado), 'requiereFirma': false, 'anexosPendientes': List<File>.from(_anexosPendientes), 'sesionAnexos': _sesionAnexos, 'urlAnexos': _urlAnexos});
 			} else {
 				final pos = _posicionPorcentual!;
 				final pageSize = _tamanos[_paginaFirma - 1];
@@ -788,7 +757,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 				xPuntos = xPuntos.clamp(0.0, pageSize.width - _anchoFirma);
 				yPuntos = yPuntos.clamp(0.0, pageSize.height - _altoFirma);
 				if (!mounted) return;
-				Navigator.of(context).pop({
+				await _entregarConfirmacion({
 					'pdfBytes': documentoParaFirmar,
 					'requiereFirma': true,
 					'anexosPendientes': List<File>.from(_anexosPendientes),
@@ -854,7 +823,9 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 			),
 		) : const SizedBox.shrink();
 
-		return Scaffold(
+		return PopScope(
+			canPop: !_procesando && !_cargandoAnexos,
+			child: Scaffold(
 			backgroundColor: context.backgroundLight,
 			appBar: AppBar(title: const Text('Firma del documento'), elevation: 0, backgroundColor: context.surfaceWhite, foregroundColor: context.textDark),
 			body: Row(
@@ -1201,20 +1172,25 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 														child: Row(
 															mainAxisSize: MainAxisSize.min,
 															children: [
+
 																// FloatingActionButton(
-																// 	// ======================================================
-																// 	// BOTÓN DOCUMENTOS REFERENCIALES: NO COMENTAR AÚN
-																// 	// ======================================================
-																// 	heroTag: 'btn_ref',
-																// 	onPressed: _procesando ? null : _agregarReferencial,
-																// 	backgroundColor: context.primaryPurple,
-																// 	foregroundColor: Colors.white,
-																// 	tooltip: _procesando ? 'Verificando documento...' : 'Añadir documento referencial',
-																// 	child: _procesando
-																// 			? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-																// 			: const Icon(Icons.attach_file_rounded),
+																	// // ======================================================
+																	// // BOTÓN DOCUMENTOS REFERENCIALES: NO COMENTAR AÚN
+																	// // ======================================================
+																	// heroTag: 'btn_ref',
+																	// FUNCION COMENTADA PARA ACTIVARLA DESPUES CUANDO SE REQUIERA
+																	// onPressed: _procesando ? null : _agregarReferencial,
+																	// backgroundColor: context.primaryPurple,
+																	// foregroundColor: Colors.white,
+																	// tooltip: _procesando ? 'Verificando documento...' : 'Añadir documento referencial',
+																	// child: _procesando
+																			// ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+																			// : const Icon(Icons.attach_file_rounded),
 																// ),
 																// const SizedBox(width: 16),
+
+
+
 																FloatingActionButton(
 																			// ======================================================
 																	// BOTÓN ANEXOS: NO COMENTAR AÚN
@@ -1273,8 +1249,6 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 											crossAxisAlignment: CrossAxisAlignment.stretch,
 											children: [
 												Text('Firma del documento', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: context.textDark)),
-												const SizedBox(height: 8),
-												Text('Elige cómo deseas colocar tu firma antes de firmar el documento.', style: TextStyle(fontSize: 14, color: context.textGrey)),
 												const SizedBox(height: 24),
 												Container(
 													padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -1282,10 +1256,30 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 													child: Row(
 														mainAxisAlignment: MainAxisAlignment.spaceBetween,
 														children: [
-															IconButton(icon: const Icon(Icons.chevron_left_rounded, size: 20), color: context.textDark, onPressed: () => _alternarModo(false)),
+															IconButton(icon: const Icon(Icons.chevron_left_rounded, size: 20), color: context.textDark, onPressed: () => _alternarModo(!_esModoVistoBueno)),
 															Text(_esModoVistoBueno ? 'Visto Bueno' : 'Firma', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: context.textDark)),
-															IconButton(icon: const Icon(Icons.chevron_right_rounded, size: 20), color: context.textDark, onPressed: () => _alternarModo(true)),
+															IconButton(icon: const Icon(Icons.chevron_right_rounded, size: 20), color: context.textDark, onPressed: () => _alternarModo(!_esModoVistoBueno)),
 														],
+													),
+												),
+												const SizedBox(height: 16),
+												Center(
+													child: Draggable<Uint8List>(
+														data: widget.imagenFirmaBytes,
+														dragAnchorStrategy: (draggable, context, position) => _esModoVistoBueno ? const Offset(_ladoVb / 2, _ladoVb / 2) : const Offset(_anchoFirma / 2, _altoFirma / 2),
+														feedback: Material(color: Colors.transparent, child: Opacity(opacity: 0.85, child: _esModoVistoBueno ? _selloVb() : SelloFirmaVisual(esModoVistoBueno: _esModoVistoBueno, hardwareDisponible: _hardwareDisponible, nombreFirmante: _nombreFirmante, dniFirmante: _dniFirmante, cargoSeleccionado: _cargoSeleccionado ?? '', motivoSeleccionado: _motivoSeleccionado, direccionOficina: _direccionOficina, totalPaginas: _totalPaginas, imagenFirmaBytes: widget.imagenFirmaBytes, imagenVistoBuenoBytes: widget.imagenVistoBuenoBytes, anchoFirma: _anchoFirma, altoFirma: _altoFirma, ladoImagen: _lado))),
+														childWhenDragging: Opacity(opacity: 0.3, child: Image.memory(_esModoVistoBueno ? widget.imagenVistoBuenoBytes : widget.imagenFirmaBytes, width: 50, height: 50)),
+														child: Container(
+															padding: const EdgeInsets.all(8),
+															decoration: BoxDecoration(color: context.surfaceGrey, borderRadius: BorderRadius.circular(context.radiusMd), border: Border.all(color: context.borderColor)),
+															child: Column(
+																children: [
+																	Image.memory(_esModoVistoBueno ? widget.imagenVistoBuenoBytes : widget.imagenFirmaBytes, width: 50, height: 50),
+																	const SizedBox(height: 8),
+																	Text('Arrastra el sello hacia\nel documento', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: context.textGrey, fontWeight: FontWeight.w500)),
+																],
+															),
+														),
 													),
 												),
 												const SizedBox(height: 16),
@@ -1311,41 +1305,6 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 													),
 												],
 												const Divider(height: 32),
-												if (!_esModoVistoBueno) ...[
-													OutlinedButton.icon(
-														onPressed: _colocarManual,
-														style: OutlinedButton.styleFrom(
-															backgroundColor: context.primaryPurple.withValues(alpha: 0.1),
-															foregroundColor: context.primaryPurple,
-															side: BorderSide(color: context.primaryPurple),
-															padding: const EdgeInsets.symmetric(vertical: 16),
-															shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(context.radiusMd)),
-														),
-														icon: const Icon(Icons.touch_app_outlined, size: 20),
-														label: const Text('Firma manual'),
-													),
-													const SizedBox(height: 24),
-												],
-												Center(
-													child: Draggable<Uint8List>(
-														data: widget.imagenFirmaBytes,
-														dragAnchorStrategy: (draggable, context, position) => _esModoVistoBueno ? const Offset(_ladoVb / 2, _ladoVb / 2) : const Offset(_anchoFirma / 2, _altoFirma / 2),
-														feedback: Material(color: Colors.transparent, child: Opacity(opacity: 0.85, child: _esModoVistoBueno ? _selloVb() : SelloFirmaVisual(esModoVistoBueno: _esModoVistoBueno, hardwareDisponible: _hardwareDisponible, nombreFirmante: _nombreFirmante, dniFirmante: _dniFirmante, cargoSeleccionado: _cargoSeleccionado ?? '', motivoSeleccionado: _motivoSeleccionado, direccionOficina: _direccionOficina, totalPaginas: _totalPaginas, imagenFirmaBytes: widget.imagenFirmaBytes, imagenVistoBuenoBytes: widget.imagenVistoBuenoBytes, anchoFirma: _anchoFirma, altoFirma: _altoFirma, ladoImagen: _lado))),
-														childWhenDragging: Opacity(opacity: 0.3, child: Image.memory(_esModoVistoBueno ? widget.imagenVistoBuenoBytes : widget.imagenFirmaBytes, width: 50, height: 50)),
-														child: Container(
-															padding: const EdgeInsets.all(8),
-															decoration: BoxDecoration(color: context.surfaceGrey, borderRadius: BorderRadius.circular(context.radiusMd), border: Border.all(color: context.borderColor)),
-															child: Column(
-																children: [
-																	Image.memory(_esModoVistoBueno ? widget.imagenVistoBuenoBytes : widget.imagenFirmaBytes, width: 50, height: 50),
-																	const SizedBox(height: 8),
-																	Text('Arrastra el sello hacia\nel documento', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: context.textGrey, fontWeight: FontWeight.w500)),
-																],
-															),
-														),
-													),
-												),
-												const SizedBox(height: 16),
 												if (_esModoVistoBueno) ...[
 													Container(
 														padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -1484,7 +1443,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 															),
 											),
 											const SizedBox(height: 8),
-											TextButton(onPressed: _cargandoAnexos ? null : () => Navigator.of(context).pop(null), style: TextButton.styleFrom(foregroundColor: context.textGrey, minimumSize: const Size.fromHeight(40)), child: const Text('Cancelar')),
+											TextButton(onPressed: (_procesando || _cargandoAnexos) ? null : () => Navigator.of(context).pop(null), style: TextButton.styleFrom(foregroundColor: context.textGrey, minimumSize: const Size.fromHeight(40)), child: const Text('Cancelar')),
 										],
 									),
 								),
@@ -1492,6 +1451,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 						),
 					),
 				],
+			),
 			),
 		);
 	}

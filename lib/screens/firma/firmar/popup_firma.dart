@@ -7,7 +7,7 @@ import 'package:firmador_geresa/assets/tools/files_manag/json_storage.dart';
 import '../../../services/api_service.dart';
 import 'package:firmador_geresa/services/anexos_service.dart';
 
-enum _EstadoDialogoFirma { pin, cargando, exito, error }
+enum _EstadoDialogoFirma { confirmarVb, pin, cargando, exito, error }
 
 class PopupFirma extends StatefulWidget {
 	final Uint8List pdfBytes;
@@ -56,14 +56,14 @@ class _PopupFirmaState extends State<PopupFirma> {
 	String? _mensajeError;
 	Uint8List? _pdfFirmado;
 	bool _guardadoCompletado = false;
+	bool _copiaGuardada = false;
+	bool _guardandoComo = false;
 
 	@override
 	void initState() {
 		super.initState();
 		if (widget.esVistoBueno) {
-			_estado = _EstadoDialogoFirma.cargando;
-			_pdfFirmado = widget.pdfBytes;
-			_finalizarGuardado(); 
+			_estado = _EstadoDialogoFirma.confirmarVb; 
 		} else {
 			_estado = _EstadoDialogoFirma.pin;
 			WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -75,11 +75,14 @@ class _PopupFirmaState extends State<PopupFirma> {
 	Future<void> _finalizarGuardado() async {
 		try {
 			if (!_guardadoCompletado) {
-				await _guardarCopia(_pdfFirmado!);
+				if (!_copiaGuardada) {
+					await _guardarCopia(_pdfFirmado!);
+					_copiaGuardada = true;
+				}
 				await _transferirAnexos();
 				_guardadoCompletado = true;
 			}
-			if (!widget.esVistoBueno && widget.alGuardarFirma != null) {
+			if (widget.alGuardarFirma != null) {
 				await widget.alGuardarFirma!();
 			}
 			if (mounted) setState(() => _estado = _EstadoDialogoFirma.exito);
@@ -107,8 +110,7 @@ class _PopupFirmaState extends State<PopupFirma> {
 		final nombreBackup = widget.sesionAnexos?.nombrePdf ?? '${nombreBase}_$timestamp.pdf';
 		final carpetaDestino = widget.rutaDestinoFinal;
 		if (carpetaDestino == null || carpetaDestino.isEmpty) {
-			if (widget.sesionAnexos != null || widget.alGuardarFirma != null) throw StateError('No hay destino local para el PDF principal.');
-			return;
+			throw StateError('No hay destino local para el PDF principal.');
 		}
 		final destino = File('$carpetaDestino${Platform.pathSeparator}$nombreBackup');
 		try {
@@ -130,12 +132,12 @@ class _PopupFirmaState extends State<PopupFirma> {
 			debugPrint('[Firmar] Copia guardada en: ${destino.path}');
 		} catch (e) {
 			debugPrint('[Firmar] Error al guardar copia: $e');
-			if (widget.sesionAnexos != null || widget.alGuardarFirma != null) rethrow;
+			rethrow;
 		}
 	}
 
 	Future<void> _firmar() async {
-		if (_pinCtrl.text.isEmpty) return;
+		if (_estado != _EstadoDialogoFirma.pin || _pinCtrl.text.isEmpty) return;
 		setState(() => _estado = _EstadoDialogoFirma.cargando);
 		try {
 			final pdfFirmado = await _api.firmar(
@@ -178,7 +180,9 @@ class _PopupFirmaState extends State<PopupFirma> {
 	}
 
 	Future<void> _guardarComo() async {
-		if (_pdfFirmado == null) return;
+		if (_pdfFirmado == null || _guardandoComo) return;
+		setState(() => _guardandoComo = true);
+		try {
 		final nombreBase = widget.nombreArchivo.toLowerCase().endsWith('.pdf')
 			? widget.nombreArchivo.substring(0, widget.nombreArchivo.length - 4)
 			: widget.nombreArchivo;
@@ -200,9 +204,14 @@ class _PopupFirmaState extends State<PopupFirma> {
 			final rutaFinal = '$directorio${Platform.pathSeparator}$nombreFinal';
 
 			await File(rutaFinal).writeAsBytes(_pdfFirmado!);
-			if (mounted) Navigator.of(context).pop();
+			if (mounted) Navigator.of(context).pop(true);
 		} catch (e) {
 			if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('No se pudo guardar: $e')));
+		}
+		} catch (e) {
+			if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('No se pudo guardar: $e')));
+		} finally {
+			if (mounted) setState(() => _guardandoComo = false);
 		}
 	}
 
@@ -217,22 +226,44 @@ class _PopupFirmaState extends State<PopupFirma> {
 	@override
 	Widget build(BuildContext context) {
 		final content = switch (_estado) {
+			_EstadoDialogoFirma.confirmarVb => _buildConfirmarVb(context),
 			_EstadoDialogoFirma.pin => _buildPin(context),
 			_EstadoDialogoFirma.cargando => _buildCargando(context),
 			_EstadoDialogoFirma.exito => _buildExito(context),
 			_EstadoDialogoFirma.error => _buildError(context),
 		};
 
-		return Focus(
+		return PopScope(
+			canPop: _estado == _EstadoDialogoFirma.pin || _estado == _EstadoDialogoFirma.confirmarVb || (_estado == _EstadoDialogoFirma.error && _pdfFirmado == null),
+			child: Focus(
 			focusNode: _popupFocusNode,
 			onFocusChange: (hasFocus) {
 				if (!hasFocus) _pinFocusNode.unfocus();
 			},
-			child: Dialog(
+			child: _estado == _EstadoDialogoFirma.confirmarVb ? content : Dialog(
 				shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(context.radiusLg)),
 				backgroundColor: context.surfaceWhite,
 				child: content,
 			),
+			),
+		);
+	}
+
+	Widget _buildConfirmarVb(BuildContext context) {
+		return AlertDialog(
+			title: const Text('Guardar visto bueno'),
+			content: const Text('¿Deseas guardar el documento con el visto bueno?'),
+			actions: [
+				TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancelar')),
+				ElevatedButton(onPressed: () {
+					if (_estado != _EstadoDialogoFirma.confirmarVb) return;
+					setState(() {
+						_pdfFirmado = widget.pdfBytes;
+						_estado = _EstadoDialogoFirma.cargando;
+					});
+					_finalizarGuardado();
+				}, child: const Text('Guardar documento')),
+			],
 		);
 	}
 
@@ -318,7 +349,7 @@ class _PopupFirmaState extends State<PopupFirma> {
 				children: [
 					CircularProgressIndicator(color: context.primaryPurple),
 					const SizedBox(height: 24),
-					Text('Firmando documento...', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: context.textDark)),
+					Text(widget.esVistoBueno ? 'Guardando visto bueno...' : 'Firmando documento...', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: context.textDark)),
 				],
 			),
 		);
@@ -344,7 +375,7 @@ class _PopupFirmaState extends State<PopupFirma> {
 					SizedBox(
 						width: double.infinity,
 						child: ElevatedButton(
-							onPressed: _guardarComo,
+							onPressed: _guardandoComo ? null : _guardarComo,
 							style: ElevatedButton.styleFrom(
 								backgroundColor: context.primaryPurple,
 								foregroundColor: Colors.white,
@@ -359,7 +390,7 @@ class _PopupFirmaState extends State<PopupFirma> {
 					SizedBox(
 						width: double.infinity,
 						child: TextButton(
-							onPressed: () => Navigator.of(context).pop(),
+							onPressed: _guardandoComo ? null : () => Navigator.of(context).pop(true),
 							style: TextButton.styleFrom(foregroundColor: context.textGrey, padding: const EdgeInsets.symmetric(vertical: 16)),
 							child: const Text('Cerrar'),
 						),
@@ -390,7 +421,7 @@ class _PopupFirmaState extends State<PopupFirma> {
 						children: [
 							Expanded(
 								child: OutlinedButton(
-									onPressed: () => Navigator.of(context).pop(),
+									onPressed: _pdfFirmado != null ? null : () => Navigator.of(context).pop(false),
 									style: OutlinedButton.styleFrom(
 										backgroundColor: context.surfaceGrey,
 										foregroundColor: context.textDark,

@@ -11,8 +11,18 @@ import 'package:flutter/material.dart';
 import 'package:firmador_geresa/assets/theme/app_theme.dart';
 import 'package:firmador_geresa/services/api_service.dart';
 
-class SignScreen extends StatelessWidget {
+class SignScreen extends StatefulWidget {
 	const SignScreen({super.key});
+
+	@override
+	State<SignScreen> createState() => _SignScreenState();
+}
+
+class _SignScreenState extends State<SignScreen> {
+	String _mensajeCarga = 'Procesando documento...';
+	void _mensaje(String valor) {
+		if (mounted) setState(() => _mensajeCarga = valor);
+	}
 
 	bool _esDocx(String nombre) => nombre.toLowerCase().endsWith('.docx');
 	bool _esDocViejo(String nombre) =>
@@ -20,7 +30,7 @@ class SignScreen extends StatelessWidget {
 
 	Future<void> _procesarArchivo(BuildContext context, String path, String nombre) async {
 		final archivo = File(path);
-		final bytesOriginales = await archivo.readAsBytes();
+		
 
 		if (!context.mounted) return;
 
@@ -29,15 +39,15 @@ class SignScreen extends StatelessWidget {
 			return;
 		}
 
-		final mensajeCarga = ValueNotifier<String>('Procesando documento...');
-		_mostrarCarga(context, mensajeCarga);
+		_mensaje('Leyendo documento...');
 
 		try {
+			final bytesOriginales = await archivo.readAsBytes();
 			Uint8List bytesPdf = bytesOriginales;
 			String nombreFinal = nombre;
 
 			if (_esDocx(nombre)) {
-				mensajeCarga.value = 'Convirtiendo documento a PDF...';
+				_mensaje('Convirtiendo documento a PDF...');
 
 				try {
 					bytesPdf = await ApiService().convertirWordAPdf(
@@ -46,7 +56,7 @@ class SignScreen extends StatelessWidget {
 					);
 				} catch (e) {
 					if (!context.mounted) return;
-					Navigator.of(context, rootNavigator: true).pop();
+
 					_mostrarErrorConversion(context, '$e');
 					return;
 				}
@@ -54,7 +64,7 @@ class SignScreen extends StatelessWidget {
 				nombreFinal = '${nombre.substring(0, nombre.length - 5)}.pdf';
 			}
 
-			mensajeCarga.value = 'Leyendo DNIe...';
+			_mensaje('Leyendo DNIe...');
 
 			final api = ApiService();
 			TitularCertificado? titular;
@@ -77,8 +87,9 @@ class SignScreen extends StatelessWidget {
 			}
 
 			if (!context.mounted) return;
-			Navigator.of(context, rootNavigator: true).pop();
 
+
+			_mensaje('Preparando documento...');
 			final dataNormal = await DefaultAssetBundle.of(context).load('lib/assets/images/logo_firma.png');
 			final bytesNormal = dataNormal.buffer.asUint8List();
 
@@ -96,13 +107,25 @@ class SignScreen extends StatelessWidget {
 						imagenVistoBuenoBytes: bytesVB,
 						nombreFirmante: titular?.nombre ?? '',
 						dniFirmante: titular?.dni ?? '',
-						rutaArchivoOriginal: path, // <-- AÑADIDO
+						rutaArchivoOriginal: path,
+						alConfirmar: (ctx, datos) => _confirmarEditor(ctx, datos, nombreFinal),
 					),
 				),
 			);
 
 			if (resultadoEditor == null || !context.mounted) return;
 
+
+		} catch (e) {
+			if (!context.mounted) return;
+
+			_mostrarErrorLectura(context);
+		} finally {
+			_mensaje('Procesando documento...');
+		}
+	}
+
+	Future<bool> _confirmarEditor(BuildContext context, Map<String, dynamic> resultadoEditor, String nombreFinal) async {
 			final pdfProcesado = resultadoEditor['pdfBytes'] as Uint8List;
 			final requiereFirma = resultadoEditor['requiereFirma'] as bool;
 			final anexosPendientes = (resultadoEditor['anexosPendientes'] as List?)?.cast<File>() ?? <File>[];
@@ -120,7 +143,7 @@ class SignScreen extends StatelessWidget {
 				? "$obtrutaNxc$firmados"
 				: "$obtrutaNxc$proyectados";
 
-			await showDialog(
+			return await showDialog<bool>(
 				context: context,
 				barrierDismissible: false,
 				builder: (_) => PopupFirma(
@@ -137,66 +160,7 @@ class SignScreen extends StatelessWidget {
 					ancho: ancho,
 					alto: alto,
 				),
-			);
-		} catch (e) {
-			if (!context.mounted) return;
-			Navigator.of(context, rootNavigator: true).pop();
-			_mostrarErrorLectura(context);
-		} finally {
-			mensajeCarga.dispose();
-		}
-	}
-
-	void _mostrarCarga(BuildContext context, ValueNotifier<String> mensaje) {
-		showDialog(
-			context: context,
-			barrierDismissible: false,
-			barrierColor: Colors.transparent,
-			builder: (ctx) => Center(
-				child: Material(
-					color: Colors.transparent,
-					child: Container(
-						padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
-						decoration: BoxDecoration(
-							color: ctx.surfaceWhite,
-							borderRadius: BorderRadius.circular(ctx.radiusLg),
-							boxShadow: [
-								BoxShadow(
-									color: Colors.black.withValues(alpha: 0.1),
-									blurRadius: 10,
-									offset: const Offset(0, 4),
-								),
-							],
-						),
-						child: Row(
-							mainAxisSize: MainAxisSize.min,
-							children: [
-								SizedBox(
-									width: 24,
-									height: 24,
-									child: CircularProgressIndicator(
-										strokeWidth: 2.5,
-										color: ctx.primaryPurple,
-									),
-								),
-								const SizedBox(width: 16),
-								ValueListenableBuilder<String>(
-									valueListenable: mensaje,
-									builder: (_, texto, __) => Text(
-										texto,
-										style: TextStyle(
-											fontSize: 14,
-											fontWeight: FontWeight.w500,
-											color: ctx.textDark,
-										),
-									),
-								),
-							],
-						),
-					),
-				),
-			),
-		);
+			) == true;
 	}
 
 	void _mostrarErrorLectura(BuildContext context) {
@@ -212,8 +176,7 @@ class SignScreen extends StatelessWidget {
 					],
 				),
 				content: const Text(
-					'No se pudo leer el certificado del DNIe.\n\n'
-					'Asegúrate de que el DNIe esté insertado correctamente y vuelve a intentarlo.',
+					'No se pudo preparar el documento. Comprueba el archivo y el DNIe, y vuelve a intentarlo.',
 				),
 				actions: [
 					TextButton(
@@ -290,6 +253,7 @@ class SignScreen extends StatelessWidget {
 					subtitulo: 'o haz clic para seleccionarlo',
 					tamanoMaximoMB: 15,
 					formatosPermitidos: ['pdf', 'docx', 'doc'],
+					mensajeProcesando: _mensajeCarga,
 					onFileDropped: (path, nombre) => _procesarArchivo(context, path, nombre),
 				),
 			),

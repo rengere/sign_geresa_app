@@ -265,7 +265,10 @@ class _BoxVerArchivosState extends State<BoxVerArchivos> {
 					break;
 				} catch (e) {
 					intentos++;
-					if (intentos >= 5) rethrow;
+					if (intentos >= 5) {
+						titular = null;
+						break;
+					}
 					await Future.delayed(const Duration(milliseconds: 200));
 				}
 			}
@@ -290,61 +293,17 @@ class _BoxVerArchivosState extends State<BoxVerArchivos> {
 						nombreArchivo: archivo.nombre,
 						imagenFirmaBytes: dataNormal.buffer.asUint8List(),
 						imagenVistoBuenoBytes: dataVB.buffer.asUint8List(),
-						nombreFirmante: titular!.nombre,
-						dniFirmante: titular.dni,
-						rutaArchivoOriginal: archivo.ruta, // <-- AÑADIDO
+						nombreFirmante: titular?.nombre ?? '',
+						dniFirmante: titular?.dni ?? '',
+						rutaArchivoOriginal: archivo.ruta,
+						alConfirmar: (ctx, datos) => _confirmarEditor(ctx, datos, archivo),
 					),
 				),
 			);
 
 			if (resultadoEditor == null || !mounted) return;
 
-			final pdfProcesado = resultadoEditor['pdfBytes'] as Uint8List;
-			final requiereFirma = resultadoEditor['requiereFirma'] as bool;
 
-			final rutaNxc = obtenerRutaNextcloud();
-			final rutaFirmados = "$rutaNxc$firmados";
-			final rutaProyectados = "$rutaNxc$proyectados";
-
-			if (requiereFirma) {
-				await showDialog(
-					context: context,
-					barrierDismissible: false,
-					builder: (_) => PopupFirma(
-						pdfBytes: pdfProcesado,
-						nombreArchivo: archivo.nombre,
-						rutaDestinoFinal: (resultadoEditor['sesionAnexos'] as SesionAnexos?)?.destino ?? rutaFirmados,
-						sesionAnexos: resultadoEditor['sesionAnexos'] as SesionAnexos?,
-						anexosPendientes: (resultadoEditor['anexosPendientes'] as List?)?.cast<File>() ?? <File>[],
-						alGuardarFirma: () => _service.marcarFirmado(archivo),
-						esVistoBueno: false,
-						imagenSello: resultadoEditor['imagenSello'],
-						pagina: resultadoEditor['pagina'],
-						x: resultadoEditor['x'],
-						y: resultadoEditor['y'],
-						ancho: resultadoEditor['ancho'],
-						alto: resultadoEditor['alto'],
-					),
-				);
-			} else {
-				await File(archivo.ruta).writeAsBytes(pdfProcesado);
-				
-				await showDialog(
-					context: context,
-					barrierDismissible: false,
-					builder: (_) => PopupFirma(
-						pdfBytes: pdfProcesado,
-						nombreArchivo: archivo.nombre,
-						rutaDestinoFinal: rutaProyectados, // <-- ENVIAR A PROYECTADOS
-						esVistoBueno: true,
-					),
-				);
-				
-				if (mounted) {
-					_aviso('Documento firmado (Visto Bueno) y actualizado', error: false);
-				}
-			}
-			
 			if (mounted) await _cargar();
 
 		} catch (e) {
@@ -355,6 +314,36 @@ class _BoxVerArchivosState extends State<BoxVerArchivos> {
 			if (!mounted) return;
 			_aviso('Error al firmar: $e', error: true);
 		}
+	}
+
+	Future<bool> _confirmarEditor(BuildContext contextoEditor, Map<String, dynamic> resultadoEditor, ArchivoPdf archivo) async {
+			final pdfProcesado = resultadoEditor['pdfBytes'] as Uint8List;
+			final requiereFirma = resultadoEditor['requiereFirma'] as bool;
+
+			final rutaNxc = obtenerRutaNextcloud();
+			final rutaFirmados = "$rutaNxc$firmados";
+			final rutaProyectados = "$rutaNxc$proyectados";
+
+			final sesion = resultadoEditor['sesionAnexos'] as SesionAnexos?;
+			return await showDialog<bool>(
+				context: contextoEditor,
+				barrierDismissible: false,
+				builder: (_) => PopupFirma(
+					pdfBytes: pdfProcesado,
+					nombreArchivo: archivo.nombre,
+					rutaDestinoFinal: sesion?.destino ?? (requiereFirma ? rutaFirmados : rutaProyectados),
+					sesionAnexos: sesion,
+					anexosPendientes: (resultadoEditor['anexosPendientes'] as List?)?.cast<File>() ?? <File>[],
+					alGuardarFirma: requiereFirma ? () => _service.marcarFirmado(archivo) : () => File(archivo.ruta).writeAsBytes(pdfProcesado, flush: true).then<void>((_) {}),
+					esVistoBueno: !requiereFirma,
+					imagenSello: resultadoEditor['imagenSello'],
+					pagina: resultadoEditor['pagina'],
+					x: resultadoEditor['x'],
+					y: resultadoEditor['y'],
+					ancho: resultadoEditor['ancho'],
+					alto: resultadoEditor['alto'],
+				),
+			) == true;
 	}
 
 	Future<void> _ejecutarAccion(AccionArchivo accion, ArchivoPdf a) async {

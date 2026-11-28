@@ -10,6 +10,8 @@ class QrVisual extends StatelessWidget {
 	static const double separacion = 2;
 	static const double margenInferiorUrl = 3.2;
 	static const double fuenteUrl = 8;
+	static const double fuenteTitulo = fuenteUrl;
+	static const String titulo = 'Documentos referenciales';
 	static const double xUrl = margen + ladoQr + separacion;
 	static const double anchoUrl = ancho - xUrl - margen;
 	final String url;
@@ -27,7 +29,7 @@ class QrVisual extends StatelessWidget {
 			height: alto,
 			child: DecoratedBox(
 				decoration: BoxDecoration(
-					color: Colors.white,
+					color: Colors.transparent,
 					border: mostrarBorde ? Border.all(color: resaltadoRojo ? Colors.red : context.primaryPurple, width: 0.7) : null,
 				),
 				child: Padding(
@@ -38,16 +40,24 @@ class QrVisual extends StatelessWidget {
 							imagenQr(url),
 							const SizedBox(width: separacion),
 							Expanded(
-								child: Padding(
-									padding: const EdgeInsets.only(bottom: margenInferiorUrl),
-									child: FittedBox(
+								child: SizedBox(
+									height: alto - 2 * margen,
+									child: Align(
 										alignment: Alignment.bottomLeft,
-										fit: BoxFit.scaleDown,
-										child: Text(
-											url,
-											maxLines: 1,
-											softWrap: false,
-											style: const TextStyle(fontSize: fuenteUrl, height: 1.1, color: Colors.black),
+										child: Padding(
+											padding: const EdgeInsets.only(bottom: margenInferiorUrl),
+											child: FittedBox(
+												alignment: Alignment.bottomLeft,
+												fit: BoxFit.scaleDown,
+												child: Column(
+													mainAxisSize: MainAxisSize.min,
+													crossAxisAlignment: CrossAxisAlignment.start,
+													children: [
+														const Text(titulo, maxLines: 1, style: TextStyle(fontSize: fuenteUrl, height: 1.0, fontWeight: FontWeight.normal, color: Colors.black)),
+														Text(url, maxLines: 1, softWrap: false, style: const TextStyle(fontSize: fuenteUrl, height: 1.0, fontWeight: FontWeight.bold, color: Colors.black)),
+													],
+												),
+											),
 										),
 									),
 								),

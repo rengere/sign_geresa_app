@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
@@ -12,7 +13,8 @@ class FileDropZone extends StatefulWidget {
 	final String subtitulo;
 	final double? tamanoMaximoMB;
 	final List<String> formatosPermitidos;
-	final void Function(String path, String nombre) onFileDropped;
+	final FutureOr<void> Function(String path, String nombre) onFileDropped;
+	final String mensajeProcesando;
 
 	const FileDropZone({
 		super.key,
@@ -23,6 +25,7 @@ class FileDropZone extends StatefulWidget {
 		this.tamanoMaximoMB,
 		required this.formatosPermitidos,
 		required this.onFileDropped,
+		this.mensajeProcesando = 'Procesando documento...',
 	}) : assert(tamanoMaximoMB == null || tamanoMaximoMB > 0),
 		assert(formatosPermitidos.length > 0);
 
@@ -32,6 +35,8 @@ class FileDropZone extends StatefulWidget {
 
 class _FileDropZoneState extends State<FileDropZone> {
 	bool _isDragging = false;
+	bool _ocupado = false;
+	bool _seleccionando = false;
 	int? get _tamanoMaximo {
 		final limite = widget.tamanoMaximoMB;
 		return limite == null ? null : (limite * 1024 * 1024).floor();
@@ -87,32 +92,44 @@ class _FileDropZoneState extends State<FileDropZone> {
 		}
 
 		if (!mounted) return;
-		widget.onFileDropped(archivo.path, nombre);
+		await widget.onFileDropped(archivo.path, nombre);
 	}
 
-	Future<void> _elegirArchivo() async {
-		final resultado = await FilePicker.platform.pickFiles(
-			type: FileType.custom,
-			allowedExtensions: _extensionesPermitidas,
-			withData: false,
-		);
-		if (resultado == null || resultado.files.single.path == null) {
-			return;
+	Future<void> _ejecutar({String? ruta}) async {
+		if (_ocupado || !mounted) return;
+		setState(() {
+			_ocupado = true;
+			_seleccionando = ruta == null;
+			_isDragging = false;
+		});
+		try {
+			if (ruta == null) {
+				final resultado = await FilePicker.platform.pickFiles(
+					type: FileType.custom,
+					allowedExtensions: _extensionesPermitidas,
+					withData: false,
+				);
+				ruta = resultado?.files.single.path;
+			}
+			if (!mounted || ruta == null) return;
+			setState(() => _seleccionando = false);
+			await _procesarArchivo(ruta);
+		} catch (e) {
+			if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error al abrir documento: $e')));
+		} finally {
+			if (mounted) setState(() { _ocupado = false; _seleccionando = false; });
 		}
-
-		if (!mounted) return;
-		await _procesarArchivo(resultado.files.single.path!);
 	}
 
 	@override
 	Widget build(BuildContext context) {
 		return DropTarget(
-			onDragEntered: (_) => setState(() => _isDragging = true),
+			onDragEntered: (_) { if (!_ocupado) setState(() => _isDragging = true); },
 			onDragExited: (_) => setState(() => _isDragging = false),
 			onDragDone: (details) {
 				setState(() => _isDragging = false);
 				if (details.files.isNotEmpty) {
-					_procesarArchivo(details.files.first.path);
+					_ejecutar(ruta: details.files.first.path);
 				}
 			},
 			child: Container(
@@ -130,11 +147,16 @@ class _FileDropZoneState extends State<FileDropZone> {
 				child: Material(
 					color: Colors.transparent,
 					child: InkWell(
-						onTap: _elegirArchivo,
+						onTap: _ocupado ? null : () => _ejecutar(),
 						borderRadius: BorderRadius.circular(context.radiusXl),
 						child: Column(
 							mainAxisAlignment: MainAxisAlignment.center,
 							children: [
+								if (_ocupado) ...[
+									CircularProgressIndicator(color: context.primaryPurple),
+									const SizedBox(height: AppTheme.spaceLg),
+									Text(_seleccionando ? 'Seleccionando documento...' : widget.mensajeProcesando, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: context.textDark)),
+								] else ...[
 								Icon(
 									_isDragging ? Icons.file_download_outlined : Icons.cloud_upload_outlined,
 									size: 64,
@@ -163,6 +185,7 @@ class _FileDropZoneState extends State<FileDropZone> {
 										'Tamaño máximo: $_limiteTexto MB',
 										style: TextStyle(fontSize: 12, color: context.textGrey),
 									),
+								],
 								],
 							],
 						),
