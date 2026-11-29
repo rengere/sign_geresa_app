@@ -7,7 +7,7 @@ import 'package:firmador_geresa/services/correlativo_ref_service.dart';
 
 class SesionAnexos {
 	final String nombrePdf;
-	final String destino;
+	String destino;
 	final String rutaRemota;
 	String? url;
 	final Map<String, String> nombresAnexos = {};

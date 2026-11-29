@@ -9,6 +9,8 @@ class ArchivosToolbar extends StatelessWidget {
 	final VoidCallback onElegirRango;
 	final VoidCallback onLimpiarRango;
 	final VoidCallback onRefrescar;
+	final VoidCallback onAbrirPlantilla;
+	final VoidCallback onAbrirCarpeta;
 	final int total;
 	final int encontrados;
 
@@ -21,6 +23,8 @@ class ArchivosToolbar extends StatelessWidget {
 		required this.onElegirRango,
 		required this.onLimpiarRango,
 		required this.onRefrescar,
+		required this.onAbrirPlantilla,
+		required this.onAbrirCarpeta,
 		required this.total,
 		required this.encontrados,
 	});
@@ -85,6 +89,24 @@ class ArchivosToolbar extends StatelessWidget {
 					tooltip: 'Actualizar',
 					onPressed: onRefrescar,
 					icon: const Icon(Icons.refresh_rounded),
+				),
+				PopupMenuButton<String>(
+					tooltip: 'Más opciones',
+					icon: const Icon(Icons.more_vert_rounded),
+					onSelected: (opcion) {
+						if (opcion == 'plantilla') onAbrirPlantilla();
+						if (opcion == 'carpeta') onAbrirCarpeta();
+					},
+					itemBuilder: (context) => const [
+						PopupMenuItem(
+							value: 'plantilla',
+							child: ListTile(leading: Icon(Icons.description_outlined), title: Text('Abrir plantilla')),
+						),
+						PopupMenuItem(
+							value: 'carpeta',
+							child: ListTile(leading: Icon(Icons.folder_open_rounded), title: Text('Abrir carpeta principal')),
+						),
+					],
 				),
 			],
 		);

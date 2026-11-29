@@ -113,7 +113,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 		esModoVistoBueno: true, hardwareDisponible: _hardwareDisponible,
 		nombreFirmante: _nombreFirmante, dniFirmante: _dniFirmante,
 		cargoSeleccionado: _cargoSeleccionado ?? '', motivoSeleccionado: _motivoSeleccionado,
-		direccionOficina: _direccionOficina, totalPaginas: _totalPaginas,
+		direccionOficina: _siglaVbSeleccionada ?? '', totalPaginas: _totalPaginas,
 		imagenFirmaBytes: widget.imagenFirmaBytes, imagenVistoBuenoBytes: widget.imagenVistoBuenoBytes,
 		anchoFirma: _ladoVb, altoFirma: _ladoVb, ladoImagen: _lado,
 	);
@@ -144,6 +144,8 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 	List<String> _motivosVbDisponibles = [];
 	List<String> _cargosDisponibles = [];
 	String _direccionOficina = '';
+	List<String> _siglasVbDisponibles = [];
+	String? _siglaVbSeleccionada;
 
 	String? _urlAnexos;
 	Offset? _posicionQr;
@@ -217,33 +219,45 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 		_cargoSeleccionado = (cargoActivo != null && _cargosDisponibles.contains(cargoActivo)) ? cargoActivo : (_cargosDisponibles.isNotEmpty ? _cargosDisponibles.first : null);
 
 		_direccionOficina = JsonStorage.getString('firma_direccion_oficina') ?? '';
+		_siglasVbDisponibles = (JsonStorage.getJson('vb_siglas') as List?)?.whereType<String>().where((s) => s.isNotEmpty).toSet().toList() ?? [];
+		final siglaGuardada = JsonStorage.getString('vb_siglas_activo');
+		_siglaVbSeleccionada = _siglasVbDisponibles.contains(siglaGuardada) ? siglaGuardada : (_siglasVbDisponibles.isNotEmpty ? _siglasVbDisponibles.first : null);
 
 		_esModoVistoBueno = false;
 		_foliarDocumento = true;
 	}
 
 	void _alternarModo(bool irAVistoBueno) {
-		if (_cargandoAnexos || _sesionAnexos != null) {
-			ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Reinicia los anexos antes de cambiar el modo.')));
-			return;
+		if (_procesando || _cargandoAnexos || _preparandoEnlace || _reinicioPendiente) return;
+		if (_esModoVistoBueno == irAVistoBueno) return;
+
+		final sesion = _sesionAnexos;
+		String? nuevoDestino;
+		if (sesion != null) {
+			try {
+				final rutaBase = obtenerRutaNextcloud();
+				nuevoDestino = irAVistoBueno ? '$rutaBase$proyectados' : '$rutaBase$firmados';
+			} catch (e) {
+				ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error al actualizar la ruta de destino: $e')));
+				return;
+			}
 		}
+
 		setState(() {
 			_esModoVistoBueno = irAVistoBueno;
 			_vbTodas = false;
 			_reiniciarVb();
+			_posicionPorcentual = null;
 			if (_esModoVistoBueno) {
 				if (!_motivosVbDisponibles.contains(_motivoSeleccionado)) {
 					_motivoSeleccionado = _motivosVbDisponibles.isNotEmpty ? _motivosVbDisponibles.first : 'Visto bueno';
 				}
-				_foliarDocumento = false;
 			} else {
 				if (!_motivosFirmaDisponibles.contains(_motivoSeleccionado)) {
 					_motivoSeleccionado = _motivosFirmaDisponibles.isNotEmpty ? _motivosFirmaDisponibles.first : '';
 				}
-				_foliarDocumento = true;
 			}
-			_posicionPorcentual = null;
-			_posicionCorrelativo = null;
+			if (sesion != null && nuevoDestino != null) sesion.destino = nuevoDestino;
 		});
 	}
 
@@ -397,7 +411,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 			if (url == null) throw StateError('No se pudo generar el enlace público de anexos.');
 			setState(() {
 				_urlAnexos = url;
-				_posicionQr ??= const Offset(0.1, 0.1);
+				_posicionQr ??= _limitarQr(const Offset(0.1, 0.9), _paginaFirma);
 			});
 		} catch (e) {
 			if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error al crear enlace: $e')));
@@ -1283,7 +1297,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 													),
 												),
 												const SizedBox(height: 16),
-												Text(_esModoVistoBueno ? 'Motivo de visto bueno' : 'Motivo de firma', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: context.textDark)),
+												Text(_esModoVistoBueno ? 'Motivo de rúbrica' : 'Motivo de firma', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: context.textDark)),
 												const SizedBox(height: 4),
 												DropdownButtonFormField<String>(
 													value: _motivoSeleccionado,
@@ -1292,6 +1306,21 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 													items: (_esModoVistoBueno ? _motivosVbDisponibles : _motivosFirmaDisponibles).map((m) => DropdownMenuItem(value: m, child: Text(m, style: const TextStyle(fontSize: 12)))).toList(),
 													onChanged: (val) { if (val != null) setState(() => _motivoSeleccionado = val); },
 												),
+												if (_esModoVistoBueno) ...[
+													const SizedBox(height: 12),
+													Text('Siglas del visto bueno', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: context.textDark)),
+													const SizedBox(height: 4),
+													DropdownButtonFormField<String>(
+														value: _siglaVbSeleccionada,
+														isExpanded: true,
+														decoration: InputDecoration(contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8), border: OutlineInputBorder(borderRadius: BorderRadius.circular(8))),
+														hint: const Text('Seleccionar siglas', style: TextStyle(fontSize: 12)),
+														items: _siglasVbDisponibles.map((s) => DropdownMenuItem(value: s, child: Text(s, style: const TextStyle(fontSize: 12)))).toList(),
+														onChanged: _procesando || _siglasVbDisponibles.isEmpty ? null : (val) {
+															if (val != null) setState(() => _siglaVbSeleccionada = val);
+														},
+													),
+												],
 												if (_cargosDisponibles.isNotEmpty && !_esModoVistoBueno) ...[
 													const SizedBox(height: 12),
 													Text('Cargo', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: context.textDark)),
@@ -1306,31 +1335,39 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 												],
 												const Divider(height: 32),
 												if (_esModoVistoBueno) ...[
-													Container(
-														padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-														decoration: BoxDecoration(color: context.surfaceGrey, borderRadius: BorderRadius.circular(context.radiusMd), border: Border.all(color: context.borderColor)),
-														child: Row(children: [
-															Icon(Icons.layers_outlined, size: 20, color: context.textDark),
-															const SizedBox(width: 8),
-															Expanded(child: Text('Visto bueno en todas las páginas', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: context.textDark))),
-															Switch(value: _vbTodas, activeColor: context.primaryPurple, onChanged: _procesando ? null : (val) => setState(() { _vbTodas = val; _reiniciarVb(); })),
-														]),
+													GestureDetector(
+														behavior: HitTestBehavior.opaque,
+														onTap: _procesando ? null : () => setState(() { _vbTodas = !_vbTodas; _reiniciarVb(); }),
+														child: Container(
+															padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+															decoration: BoxDecoration(color: context.surfaceGrey, borderRadius: BorderRadius.circular(context.radiusMd), border: Border.all(color: context.borderColor)),
+															child: Row(children: [
+																Icon(Icons.layers_outlined, size: 20, color: context.textDark),
+																const SizedBox(width: 8),
+																Expanded(child: Text('Visto bueno en todas las páginas', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: context.textDark))),
+																Switch(value: _vbTodas, activeColor: context.primaryPurple, onChanged: _procesando ? null : (val) => setState(() { _vbTodas = val; _reiniciarVb(); })),
+															]),
+														),
 													),
 													const SizedBox(height: 16),
 												],
-												Container(
-													padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-													decoration: BoxDecoration(color: context.surfaceGrey, borderRadius: BorderRadius.circular(context.radiusMd), border: Border.all(color: context.borderColor)),
-													child: Row(
-														mainAxisAlignment: MainAxisAlignment.spaceBetween,
-														children: [
-															Row(children: [
-																Icon(Icons.format_list_numbered_rounded, size: 20, color: context.textDark),
-																const SizedBox(width: 8),
-																Text('Foliar documento', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: context.textDark)),
-															]),
-															Switch(value: _foliarDocumento, activeColor: context.primaryPurple, onChanged: (val) => setState(() => _foliarDocumento = val)),
-														],
+												GestureDetector(
+													behavior: HitTestBehavior.opaque,
+													onTap: () => setState(() => _foliarDocumento = !_foliarDocumento),
+													child: Container(
+														padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+														decoration: BoxDecoration(color: context.surfaceGrey, borderRadius: BorderRadius.circular(context.radiusMd), border: Border.all(color: context.borderColor)),
+														child: Row(
+															mainAxisAlignment: MainAxisAlignment.spaceBetween,
+															children: [
+																Row(children: [
+																	Icon(Icons.format_list_numbered_rounded, size: 20, color: context.textDark),
+																	const SizedBox(width: 8),
+																	Text('Foliar documento', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: context.textDark)),
+																]),
+																Switch(value: _foliarDocumento, activeColor: context.primaryPurple, onChanged: (val) => setState(() => _foliarDocumento = val)),
+															],
+														),
 													),
 												),
 												if (!_documentoYaFirmado) ...[

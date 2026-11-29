@@ -10,6 +10,7 @@ import 'package:firmador_geresa/screens/firma/firmar/popup_firma.dart';
 import 'package:firmador_geresa/services/api_service.dart';
 import 'package:firmador_geresa/services/anexos_service.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:firmador_geresa/assets/tools/files_manag/folder_path_nxc.dart';
 import 'package:firmador_geresa/data/rutas_carpetas_docs.dart';
 
@@ -49,6 +50,7 @@ class _BoxVerArchivosState extends State<BoxVerArchivos> {
 	String? _nombreCarpetaActual;
 
 	final ArchivosService _service = ArchivosService();
+	bool _guardandoPlantilla = false;
 	final TextEditingController _busquedaCtrl = TextEditingController();
 
 	List<ArchivoPdf> _archivos = [];
@@ -188,6 +190,84 @@ class _BoxVerArchivosState extends State<BoxVerArchivos> {
 			if (!mounted) return;
 			_aviso(_describir(e), error: true);
 		}
+	}
+
+	Future<void> _abrirPlantilla() async {
+		if (_guardandoPlantilla) return;
+		_guardandoPlantilla = true;
+
+		try {
+			await _intentar(() async {
+				final datos = await rootBundle.load('lib/assets/docs/$rutaDoc');
+
+				// Obtener la ruta real del Escritorio de Windows.
+				final resultado = await Process.run('powershell.exe', [
+					'-NoProfile',
+					'-NonInteractive',
+					'-Command',
+					"[Environment]::GetFolderPath('DesktopDirectory')",
+				]);
+
+				final escritorio = resultado.stdout.toString().trim();
+
+				final rutaInicial = resultado.exitCode == 0 &&
+						escritorio.isNotEmpty &&
+						await Directory(escritorio).exists()
+						? escritorio
+						: null;
+
+				if (!mounted) return null;
+
+				final destino = await FilePicker.platform.saveFile(
+					dialogTitle: 'Guardar copia de la plantilla',
+					initialDirectory: rutaInicial,
+					fileName: rutaDoc,
+					type: FileType.custom,
+					allowedExtensions: ['docx'],
+				);
+
+				if (destino == null) return null;
+
+				final ruta = destino.toLowerCase().endsWith('.docx')
+						? destino
+						: '$destino.docx';
+
+				final archivo = File(ruta);
+
+				if (ruta != destino && await archivo.exists()) {
+					throw FileSystemException(
+						'Ya existe un archivo con ese nombre. Elige otro nombre.',
+						ruta,
+					);
+				}
+
+				await archivo.writeAsBytes(
+					datos.buffer.asUint8List(
+						datos.offsetInBytes,
+						datos.lengthInBytes,
+					),
+					flush: true,
+				);
+
+				await _service.abrirPredeterminado(archivo.absolute.path);
+
+				return 'Copia de la plantilla guardada';
+			});
+		} finally {
+			_guardandoPlantilla = false;
+		}
+	}
+
+	Future<void> _abrirCarpetaPrincipal() async {
+		final ruta = _rutaActual ?? widget.rutaCarpetaPrincipal;
+		await _intentar(() async {
+			final carpeta = Directory(ruta);
+			if (!await carpeta.exists()) {
+				throw FileSystemException('La carpeta no existe', ruta);
+			}
+			await _service.abrirPredeterminado(carpeta.absolute.path);
+			return null;
+		});
 	}
 
 	// --- NUEVO MODAL DE CARGA ---
@@ -574,6 +654,8 @@ class _BoxVerArchivosState extends State<BoxVerArchivos> {
 									_pagina = 0;
 								}),
 								onRefrescar: _cargar,
+								onAbrirPlantilla: _abrirPlantilla,
+								onAbrirCarpeta: _abrirCarpetaPrincipal,
 								total: totalItems,
 								encontrados: encontradosItems,
 							),

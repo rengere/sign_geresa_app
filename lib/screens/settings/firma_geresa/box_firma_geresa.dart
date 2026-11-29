@@ -23,6 +23,8 @@ class _BoxFirmaGeresaState extends State<BoxFirmaGeresa> {
 	// Listas para Visto Bueno
 	List<String> _motivosVbExtra = [];
 	String _motivoVbSeleccionado = motivosVistoBuenoPred.first;
+	List<String> _siglasVb = [];
+	String? _siglaVbSeleccionada;
 
 	@override
 	void initState() {
@@ -48,6 +50,10 @@ class _BoxFirmaGeresaState extends State<BoxFirmaGeresa> {
 		} else if (_cargos.isNotEmpty) {
 			_cargoSeleccionado = _cargos.first;
 		}
+
+		_siglasVb = ((JsonStorage.getJson('vb_siglas') as List?)?.whereType<String>().where((s) => s.isNotEmpty).toSet().toList()) ?? [];
+		final siglaGuardada = JsonStorage.getString('vb_siglas_activo');
+		_siglaVbSeleccionada = _siglasVb.contains(siglaGuardada) ? siglaGuardada : (_siglasVb.isNotEmpty ? _siglasVb.first : null);
 
 		// --- Cargar Visto Bueno ---
 		_motivosVbExtra = (JsonStorage.getJson('vb_motivos_extra') as List?)?.cast<String>() ?? [];
@@ -116,6 +122,52 @@ class _BoxFirmaGeresaState extends State<BoxFirmaGeresa> {
 				}
 			});
 		}
+	}
+
+	Future<void> _agregarSiglaVb() async {
+		String texto = '';
+		final resultado = await showDialog<String>(
+			context: context,
+			builder: (ctx) => AlertDialog(
+				shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(ctx.radiusLg)),
+				title: const Text('Añadir siglas del visto bueno'),
+				content: TextField(
+					onChanged: (val) => texto = val,
+					autofocus: true,
+					maxLength: 7,
+					inputFormatters: [
+						FilteringTextInputFormatter.allow(RegExp('[a-zA-Z]')),
+						UpperCaseTextFormatter(),
+					],
+					decoration: InputDecoration(
+						hintText: 'Máximo 7 letras',
+						border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+					),
+				),
+				actions: [
+					IconButton(
+						onPressed: () => Navigator.pop(ctx),
+						icon: const Icon(Icons.close_rounded, color: Colors.red),
+						tooltip: 'Cancelar',
+					),
+					IconButton(
+						onPressed: () {
+							final sigla = texto.trim().toUpperCase();
+							if (sigla.isNotEmpty) Navigator.pop(ctx, sigla);
+						},
+						icon: Icon(Icons.check_rounded, color: ctx.primaryPurple),
+						tooltip: 'Confirmar',
+					),
+				],
+			),
+		);
+		if (!mounted || resultado == null) return;
+		setState(() {
+			if (!_siglasVb.contains(resultado)) _siglasVb.add(resultado);
+			_siglaVbSeleccionada = resultado;
+		});
+		await JsonStorage.setJson('vb_siglas', _siglasVb);
+		await JsonStorage.setString('vb_siglas_activo', resultado);
 	}
 
 	Widget _buildDropdownStyle({
@@ -208,7 +260,30 @@ class _BoxFirmaGeresaState extends State<BoxFirmaGeresa> {
 				child: Column(
 					crossAxisAlignment: CrossAxisAlignment.start,
 					children: [
-						// --- GRUPO 1: FIRMA DIGITAL ---
+						// --- GRUPO 1: GENERAL ---
+						Text(
+							'General',
+							style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: context.textDark),
+						),
+						const SizedBox(height: 16),
+
+						InputEditable(
+							label: 'Siglas de Dirección / Oficina',
+							initialValue: JsonStorage.getString('firma_direccion_oficina') ?? '',
+							hintText: 'Máximo 7 letras',
+							isFolderPath: false,
+							maxLength: 7,
+							inputFormatters: [
+								FilteringTextInputFormatter.allow(RegExp('[a-zA-Z]')),
+								UpperCaseTextFormatter(),
+							],
+							onSave: (val) async {
+								await JsonStorage.setString('firma_direccion_oficina', val.trim().toUpperCase());
+							},
+						),
+						const SizedBox(height: 48),
+
+						// --- GRUPO 2: FIRMA DIGITAL ---
 						Text(
 							'Firma Digital',
 							style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: context.textDark),
@@ -285,7 +360,7 @@ class _BoxFirmaGeresaState extends State<BoxFirmaGeresa> {
 
 						const SizedBox(height: 48), 
 
-						// --- GRUPO 2: VISTO BUENO ---
+						// --- GRUPO 3: VISTO BUENO ---
 						Text(
 							'Visto Bueno',
 							style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: context.textDark),
@@ -293,7 +368,7 @@ class _BoxFirmaGeresaState extends State<BoxFirmaGeresa> {
 						const SizedBox(height: 16),
 
 						_buildDropdownStyle(
-							label: 'Motivo de visto bueno',
+							label: 'Motivo de rúbrica',
 							value: _motivoVbSeleccionado,
 							items: todosLosMotivosVb,
 							predeterminados: motivosVistoBuenoPred,
@@ -318,18 +393,27 @@ class _BoxFirmaGeresaState extends State<BoxFirmaGeresa> {
 						),
 						const SizedBox(height: 24),
 
-						InputEditable(
-							label: 'Siglas de Dirección / Oficina',
-							initialValue: JsonStorage.getString('firma_direccion_oficina') ?? '',
-							hintText: 'Máximo 7 letras',
-							isFolderPath: false,
-							maxLength: 7,
-							inputFormatters: [
-								FilteringTextInputFormatter.allow(RegExp('[a-zA-Z]')),
-								UpperCaseTextFormatter(),
-							],
-							onSave: (val) async {
-								await JsonStorage.setString('firma_direccion_oficina', val.trim().toUpperCase());
+						_buildDropdownStyle(
+							label: 'Siglas del visto bueno',
+							value: _siglaVbSeleccionada,
+							items: _siglasVb,
+							predeterminados: const [],
+							isMotivo: false,
+							onDelete: (sigla) async {
+								setState(() {
+									_siglasVb.remove(sigla);
+									if (_siglaVbSeleccionada == sigla) {
+										_siglaVbSeleccionada = _siglasVb.isNotEmpty ? _siglasVb.first : null;
+									}
+								});
+								await JsonStorage.setJson('vb_siglas', _siglasVb);
+								await JsonStorage.setString('vb_siglas_activo', _siglaVbSeleccionada ?? '');
+							},
+							onAdd: _agregarSiglaVb,
+							onChanged: (val) async {
+								if (val == null || !_siglasVb.contains(val)) return;
+								setState(() => _siglaVbSeleccionada = val);
+								await JsonStorage.setString('vb_siglas_activo', val);
 							},
 						),
 					],

@@ -45,7 +45,7 @@ class _SettingsScaffoldState extends State<SettingsScaffold> {
 			backgroundColor: Colors.white,
 			appBar: AppBar(
 				title: const Text(
-					'Settings',
+					'Configuración',
 					style: TextStyle(
 						fontSize: 18,
 						fontWeight: FontWeight.w600,
