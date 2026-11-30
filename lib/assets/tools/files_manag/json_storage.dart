@@ -63,6 +63,15 @@ class JsonStorage {
 	// MÉTODOS PÚBLICOS (Simulan SharedPreferences)
 	// ─────────────────────────────────────────────
 
+	/// Crea la propiedad solo si no existe; conserva incluso valores vacíos.
+	static Future<void> crearStringSiNoExiste(String key, String value) async {
+		// Lectura estricta: no sobrescribir un JSON dañado.
+		final contenido = await File(_filePath).readAsString();
+		final datos = jsonDecode(contenido) as Map<String, dynamic>;
+		if (datos.containsKey(key)) return;
+		await setString(key, value);
+	}
+
 	/// Guarda un String
 	static Future<void> setString(String key, String value) async {
 		_cache ??= await _readFile();

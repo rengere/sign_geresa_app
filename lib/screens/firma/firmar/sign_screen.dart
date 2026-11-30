@@ -1,3 +1,5 @@
+import 'package:firmador_geresa/services/conversor_service.dart';
+import 'package:firmador_geresa/widgets/conversor_config.dart';
 import 'package:firmador_geresa/services/anexos_service.dart';
 import 'dart:io';
 import 'dart:typed_data';
@@ -57,6 +59,7 @@ class _SignScreenState extends State<SignScreen> {
 				} catch (e) {
 					if (!context.mounted) return;
 
+					ConversorService.instancia.registrarError('$e');
 					_mostrarErrorConversion(context, '$e');
 					return;
 				}
@@ -239,22 +242,48 @@ class _SignScreenState extends State<SignScreen> {
 		);
 	}
 
+	// Entrada independiente: no modifica la lógica de firma.
+	Future<void> _recibirDocumento(BuildContext context, String path, String nombre) async {
+		final extension = nombre.toLowerCase();
+		if (extension.endsWith('.pdf')) {
+			await _procesarArchivo(context, path, nombre);
+			return;
+		}
+		if (_esDocx(nombre) && await ConversorService.instancia.prepararWord()) {
+			if (context.mounted) await _procesarArchivo(context, path, nombre);
+			return;
+		}
+		if (!context.mounted) return;
+		if (_esDocViejo(nombre) && ConversorService.instancia.disponible) {
+			_mostrarErrorFormatoDoc(context);
+			return;
+		}
+		ScaffoldMessenger.of(context).showSnackBar(
+			const SnackBar(content: Text('Se requiere un archivo PDF.')),
+		);
+	}
+
 	@override
 	Widget build(BuildContext context) {
 		return Scaffold(
-			appBar: AppBar(title: const Text('Firmar Documento')),
+			appBar: AppBar(title: const Text('Firmar Documento'), actions: [
+				IconButton(tooltip: 'Configurar conversor', icon: const Icon(Icons.settings), onPressed: () => showDialog<void>(context: context, builder: (_) => const ConversorConfig())),
+			]),
 			backgroundColor: context.backgroundLight,
 			body: Align(
 				alignment: const Alignment(0, -0.4),
-				child: FileDropZone(
+				child: ListenableBuilder(
+					listenable: ConversorService.instancia,
+					builder: (context, _) => FileDropZone(
 					width: 500,
 					height: 300,
-					titulo: 'Arrastra tu documento (PDF o Word) aquí',
+					titulo: ConversorService.instancia.disponible ? 'Arrastra tu documento (PDF o Word) aquí' : 'Arrastra tu documento PDF aquí',
 					subtitulo: 'o haz clic para seleccionarlo',
 					tamanoMaximoMB: 15,
-					formatosPermitidos: ['pdf', 'docx', 'doc'],
+					formatosPermitidos: ConversorService.instancia.disponible ? ['pdf', 'docx', 'doc'] : ['pdf'],
 					mensajeProcesando: _mensajeCarga,
-					onFileDropped: (path, nombre) => _procesarArchivo(context, path, nombre),
+					onFileDropped: (path, nombre) => _recibirDocumento(context, path, nombre),
+					),
 				),
 			),
 		);

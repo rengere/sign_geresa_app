@@ -1,4 +1,4 @@
-import 'package:file_picker/file_picker.dart'; // <-- IMPORTANTE AÑADIR ESTO
+import 'package:file_picker/file_picker.dart';
 import 'package:firmador_geresa/assets/theme/app_theme.dart';
 import 'package:firmador_geresa/assets/tools/files_manag/json_storage.dart';
 import 'package:firmador_geresa/widgets/forms/input_editable.dart';
@@ -222,13 +222,22 @@ class _NextcloudStgsState extends State<NextcloudStgs> {
 	@override
 	Widget build(BuildContext context) {
 		return Padding(
-			padding: const EdgeInsets.only(top: 0, right: 24.0, bottom: 24.0, left: 24.0),
+			padding: const EdgeInsets.only(top: 0, right: 0, bottom: 0, left: 0),
 			child: Column(
 				crossAxisAlignment: CrossAxisAlignment.start,
 				children: [
 					// 1. RUTA PRINCIPAL
+					Text(
+						'Ruta NextCloud Principal',
+						style: TextStyle(
+							fontSize: 16,
+							fontWeight: FontWeight.bold,
+							color: context.textDark,
+						),
+					),
+					const SizedBox(height: 16),
 					InputEditable(
-						label: 'Ruta NextCloud Principal',
+
 						initialValue: _rutaNextCloud,
 						hintText: 'agrega ruta',
 						isFolderPath: true,

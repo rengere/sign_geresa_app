@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'package:firmador_geresa/services/conversor_service.dart';
 import 'package:firmador_geresa/assets/theme/app_theme.dart';
 import 'package:firmador_geresa/assets/tools/files_manag/json_storage.dart';
 import 'package:firmador_geresa/screens/nav/navi_bar.dart';
@@ -24,6 +26,7 @@ void main() async {
 
 	// Iniciar la app
 	runApp(const ProviderScope(child: FirmadorApp()));
+	unawaited(ConversorService.instancia.inicializar());
 }
 
 class FirmadorApp extends StatefulWidget {

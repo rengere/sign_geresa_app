@@ -1,23 +1,23 @@
 import 'package:file_selector/file_selector.dart';
 import 'package:firmador_geresa/assets/theme/app_theme.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart'; // <-- NUEVO IMPORT
+import 'package:flutter/services.dart';
 
 class InputEditable extends StatefulWidget {
-	final String label;
+	final String? label;
 	final String initialValue;
 	final String? hintText;
 	final ValueChanged<String> onSave;
-	
+
 	final bool isFolderPath;
-	
-	// NUEVOS PARÁMETROS PARA VALIDACIÓN
+
+	// PARÁMETROS PARA VALIDACIÓN
 	final int? maxLength;
 	final List<TextInputFormatter>? inputFormatters;
 
 	const InputEditable({
-		super.key, 
-		required this.label,
+		super.key,
+		this.label,
 		required this.initialValue,
 		required this.onSave,
 		this.hintText,
@@ -88,15 +88,19 @@ class _InputEditableState extends State<InputEditable> {
 		return Column(
 			crossAxisAlignment: CrossAxisAlignment.start,
 			children: [
-				Text(
-					widget.label,
-					style: TextStyle(
-						color: context.textDark,
-						fontSize: 14,
-						fontWeight: FontWeight.w600,
+
+				// LABEL OPCIONAL
+				if (widget.label != null && widget.label!.trim().isNotEmpty) ...[
+					Text(
+						widget.label!,
+						style: TextStyle(
+							color: context.textDark,
+							fontSize: 14,
+							fontWeight: FontWeight.w600,
+						),
 					),
-				),
-				const SizedBox(height: 8),
+					const SizedBox(height: 8),
+				],
 
 				Row(
 					children: [
@@ -108,8 +112,8 @@ class _InputEditableState extends State<InputEditable> {
 									readOnly: !_isEditing,
 									canRequestFocus: _isEditing,
 									showCursor: _isEditing,
-									maxLength: widget.maxLength, // <-- AÑADIDO AQUÍ
-									inputFormatters: widget.inputFormatters, // <-- AÑADIDO AQUÍ
+									maxLength: widget.maxLength,
+									inputFormatters: widget.inputFormatters,
 									decoration: InputDecoration(
 										hintText: widget.hintText,
 										filled: true,
@@ -127,8 +131,7 @@ class _InputEditableState extends State<InputEditable> {
 											borderRadius: BorderRadius.circular(8),
 											borderSide: BorderSide(color: context.borderColor),
 										),
-										// Opcional: Ocultar el contador de maxLength si molesta visualmente
-										counterText: '', 
+										counterText: '',
 									),
 									style: TextStyle(
 										color: context.textDark,

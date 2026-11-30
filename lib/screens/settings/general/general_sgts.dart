@@ -28,7 +28,7 @@ class GeneralStgs extends ConsumerWidget {
 		return Scaffold(
 			backgroundColor: Colors.transparent,
 			body: Padding(
-				padding: const EdgeInsets.only(top: 0, right: 24.0, bottom: 24.0, left: 24.0),
+				padding: const EdgeInsets.only(top: 0, right: 0, bottom: 0, left: 0),
 				child: Column(
 					crossAxisAlignment: CrossAxisAlignment.start,
 					children: [
