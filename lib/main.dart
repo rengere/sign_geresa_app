@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:firmador_geresa/services/conversor_service.dart';
 import 'package:firmador_geresa/assets/theme/app_theme.dart';
 import 'package:firmador_geresa/assets/tools/files_manag/json_storage.dart';
@@ -22,21 +23,31 @@ void main() async {
 	await JsonStorage.init();
 
 	// Iniciar la API de Java en segundo plano
-	await SignerService.start();
+	String? errorInicio;
+	try {
+		await SignerService.start();
+	} catch (e) {
+		errorInicio = e.toString();
+		debugPrint('[Inicio] $e');
+	}
 
 	// Iniciar la app
-	runApp(const ProviderScope(child: FirmadorApp()));
-	unawaited(ConversorService.instancia.inicializar());
+	runApp(ProviderScope(child: FirmadorApp(errorInicio: errorInicio)));
+	if (errorInicio == null) {
+		unawaited(ConversorService.instancia.inicializar());
+	}
 }
 
 class FirmadorApp extends StatefulWidget {
-	const FirmadorApp({super.key});
+	final String? errorInicio;
+	const FirmadorApp({super.key, this.errorInicio});
 
 	@override
 	State<FirmadorApp> createState() => _FirmadorAppState();
 }
 
 class _FirmadorAppState extends State<FirmadorApp> with WidgetsBindingObserver, WindowListener {
+	bool _cerrando = false;
 	@override
 	void initState() {
 		super.initState();
@@ -54,15 +65,30 @@ class _FirmadorAppState extends State<FirmadorApp> with WidgetsBindingObserver, 
 	@override
 	void didChangeAppLifecycleState(AppLifecycleState state) {
 		if (state == AppLifecycleState.detached) {
-			SignerService.stop();
+			unawaited(SignerService.stop().catchError((Object e) {
+				debugPrint('[Cierre] $e');
+			}));
 		}
 	}
 
-	// Este es el que de verdad mata la API cuando se cierra la ventana
+	// Cierre idempotente con respaldo si el runner no termina.
 	@override
 	void onWindowClose() async {
-		SignerService.stop();
-		await windowManager.destroy();
+		if (_cerrando) return;
+		_cerrando = true;
+		try {
+			await SignerService.stop();
+		} catch (e) {
+			debugPrint('[Cierre] $e');
+		} finally {
+			Timer(const Duration(seconds: 5), () => exit(0));
+			try {
+				await windowManager.destroy().timeout(const Duration(seconds: 3));
+			} catch (e) {
+				debugPrint('[Cierre] $e');
+				exit(0);
+			}
+		}
 	}
 
 	@override
@@ -77,7 +103,21 @@ class _FirmadorAppState extends State<FirmadorApp> with WidgetsBindingObserver, 
 			],
 			supportedLocales: const [Locale('es')],
 			locale: const Locale('es'),
-			home: const NaviBar(),
+			home: widget.errorInicio == null
+				? const NaviBar()
+				: Scaffold(
+					appBar: AppBar(title: const Text('Firmador GERESA Cusco')),
+					body: Center(child: Padding(
+						padding: const EdgeInsets.all(24),
+						child: Column(mainAxisSize: MainAxisSize.min, children: [
+							const Text('No se pudo iniciar la API de firma.'),
+							const SizedBox(height: 12),
+							SelectableText(widget.errorInicio!),
+							const SizedBox(height: 16),
+							ElevatedButton(onPressed: onWindowClose, child: const Text('Cerrar')),
+						]),
+					)),
+				),
 		);
 	}
 }

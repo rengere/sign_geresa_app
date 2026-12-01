@@ -1,91 +1,84 @@
 import 'dart:io';
+import 'dart:convert';
 import 'package:path/path.dart' as p;
 import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
+import 'package:flutter/services.dart';
 
 class SignerService {
-	static Process? _apiProcess;
-	static bool _isStarting = false;
+	static const _channel = MethodChannel('geresa/signer_lifecycle');
+	static bool _started = false;
+	static Future<void>? _starting;
+	static Future<void>? _stopping;
 
-	// Puerto configurado en tu API
-	static const int _apiPort = 8426;
+	static Future<void> start() {
+		if (_started) return Future.value();
+		return _starting ??= _start().whenComplete(() => _starting = null);
+	}
 
-	static Future<void> start() async {
-		if (_isStarting || _apiProcess != null) return;
-		_isStarting = true;
-
+	static Future<void> _start() async {
+		if (kDebugMode) {
+			await _validarApiDesarrollo();
+			_started = true;
+			debugPrint('[SignerService] Debug: utilizando API externa en 8426.');
+			return;
+		}
+		final base = p.dirname(Platform.resolvedExecutable);
+		final path = p.join(base, 'signer', 'api', 'FirmadorAPI.exe');
+		if (!await File(path).exists()) {
+			throw StateError('No se encontró la API: $path');
+		}
 		try {
-			// 1. Verificar si el puerto ya está en uso (por una instancia anterior)
-			bool isPortInUse = false;
-			try {
-				final socket = await Socket.connect('127.0.0.1', _apiPort, timeout: const Duration(milliseconds: 500));
-				socket.destroy();
-				isPortInUse = true;
-			} catch (_) {
-				// Puerto libre
+			await _channel.invokeMethod<void>('start', path);
+			final deadline = DateTime.now().add(const Duration(seconds: 20));
+			while (DateTime.now().isBefore(deadline)) {
+				final state = await _channel.invokeMethod<int>('state');
+				if (state == 1) {
+					_started = true;
+					debugPrint('[SignerService] API propia escuchando en 8426.');
+					return;
+				}
+				if (state == 2) throw StateError('Puerto 8426 ocupado por un proceso ajeno a esta instancia.');
+				await Future<void>.delayed(const Duration(milliseconds: 250));
 			}
-
-			if (isPortInUse) {
-				debugPrint('[SignerService] El puerto $_apiPort ya está en uso. Asumiendo que la API ya está corriendo.');
-				_isStarting = false;
-				return;
-			}
-
-			// 2. Construir la ruta a la API (misma ruta que ya tenías, sin cambios)
-			String baseDir = kDebugMode ? Directory.current.path : p.dirname(Platform.resolvedExecutable);
-
-			final String apiPath = p.join(baseDir, 'signer', 'api', 'FirmadorAPI.exe');
-
-			debugPrint('[SignerService] Buscando API en: $apiPath');
-
-			if (!File(apiPath).existsSync()) {
-				debugPrint('[SignerService] ADVERTENCIA: No se encontró la API en $apiPath');
-				_isStarting = false;
-				return;
-			}
-
-			debugPrint('[SignerService] Iniciando API en: $apiPath');
-
-			// 3. Iniciar el proceso
-			_apiProcess = await Process.start(
-				apiPath,
-				[],
-				workingDirectory: p.dirname(apiPath),
-				mode: ProcessStartMode.normal,
-			);
-
-			// Escuchar salida y errores de la API para debug
-			_apiProcess!.stdout.transform(const SystemEncoding().decoder).listen((data) => debugPrint('[signer] $data'));
-			_apiProcess!.stderr.transform(const SystemEncoding().decoder).listen((data) => debugPrint('[signer][ERR] $data'));
-
-			_apiProcess!.exitCode.then((codigo) {
-				debugPrint('[SignerService] El proceso de la API terminó con código $codigo');
-				_apiProcess = null;
-			});
-
-			// Esperar a que la API arranque
-			await Future.delayed(const Duration(seconds: 2));
-		} catch (e) {
-			debugPrint('[SignerService] Error al iniciar la API: $e');
-		} finally {
-			_isStarting = false;
+			throw StateError('La API no inició en 20 segundos.');
+		} catch (_) {
+			await _channel.invokeMethod<void>('stop');
+			rethrow;
 		}
 	}
 
-	/// Mata el proceso de la API y todos sus subprocesos en Windows.
-	static void stop() {
-		if (_apiProcess != null) {
-			debugPrint('[SignerService] Deteniendo API (PID: ${_apiProcess!.pid})...');
-
-			try {
-				// El comando taskkill /F (forzar) /T (árbol de procesos) /PID (ID del proceso)
-				// asegura que no queden procesos huérfanos.
-				Process.runSync('taskkill', ['/F', '/T', '/PID', '${_apiProcess!.pid}']);
-			} catch (e) {
-				debugPrint('[SignerService] Error al intentar matar la API con taskkill: $e');
-				_apiProcess!.kill(ProcessSignal.sigterm);
+	static Future<void> _validarApiDesarrollo() async {
+		final client = HttpClient()..connectionTimeout = const Duration(seconds: 3);
+		try {
+			final request = await client.getUrl(Uri.parse('http://127.0.0.1:8426/lector/estado')).timeout(const Duration(seconds: 5));
+			final response = await request.close().timeout(const Duration(seconds: 5));
+			final body = await response.transform(utf8.decoder).join().timeout(const Duration(seconds: 5));
+			final data = jsonDecode(body);
+			if (response.statusCode != 200 || data is! Map || data['detectado'] is! bool) {
+				throw StateError('Respuesta inesperada de la API.');
 			}
+		} catch (e) {
+			throw StateError('No se pudo validar la API de desarrollo en 127.0.0.1:8426. Inicia java -jar target/firmador-signer.jar. Detalle: $e');
+		} finally {
+			client.close(force: true);
+		}
+	}
 
-			_apiProcess = null;
+	static Future<void> stop() {
+		return _stopping ??= _stop().whenComplete(() => _stopping = null);
+	}
+
+	static Future<void> _stop() async {
+		if (kDebugMode) {
+			_started = false;
+			debugPrint('[SignerService] Debug: API externa permanece activa.');
+			return;
+		}
+		try {
+			await _channel.invokeMethod<void>('stop').timeout(const Duration(seconds: 3));
+			debugPrint('[SignerService] Job de la API cerrado.');
+		} finally {
+			_started = false;
 		}
 	}
 }
