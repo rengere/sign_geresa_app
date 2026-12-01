@@ -52,7 +52,7 @@ class _SignScreenState extends State<SignScreen> {
 				_mensaje('Convirtiendo documento a PDF...');
 
 				try {
-					bytesPdf = await ApiService().convertirWordAPdf(
+					bytesPdf = await ConversorService.instancia.convertirWordAPdf(
 						docxBytes: bytesOriginales,
 						nombreArchivo: nombre,
 					);

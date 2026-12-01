@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:firmador_geresa/assets/theme/app_theme.dart';
-import 'package:firmador_geresa/assets/tools/files_manag/json_storage.dart';
 import 'package:firmador_geresa/data/rutas_carpetas_docs.dart';
 import 'package:firmador_geresa/services/conversor_service.dart';
 
@@ -19,6 +18,13 @@ class _LibreOfficeState extends State<LibreOffice> {
 
 	String _rutaActual = '';
 	bool _editando = false;
+	String get _motor => _conversor.motor;
+	bool get _habilitarWord => _motor == ConversorService.word;
+	bool get _habilitarLibre => _motor == ConversorService.libre;
+	bool get _ocupado => _conversor.ocupado;
+	bool get _comprobandoWord => _habilitarWord && _ocupado;
+	bool? get _wordDisponible => _habilitarWord ? _conversor.disponible : null;
+	String get _detalleWord => _habilitarWord ? _conversor.detalle : 'Motor inactivo';
 
 	// ==========================================
 	// INICIALIZACIÓN
@@ -27,24 +33,17 @@ class _LibreOfficeState extends State<LibreOffice> {
 	@override
 	void initState() {
 		super.initState();
-
-		final rutaGuardada = JsonStorage.getJson(
-			ConversorService.clave,
-		);
-
-		_rutaActual = rutaGuardada is String
-			? rutaGuardada
-			: rutaGuardada == null
-				? rutaLibreOffice
-				: '';
+		_rutaActual = _conversor.ruta;
 
 		_ctrlRuta = TextEditingController(
 			text: _rutaActual,
 		);
+		_conversor.addListener(_sincronizarRuta);
 	}
 
 	@override
 	void dispose() {
+		_conversor.removeListener(_sincronizarRuta);
 		_ctrlRuta.dispose();
 		super.dispose();
 	}
@@ -75,12 +74,8 @@ class _LibreOfficeState extends State<LibreOffice> {
 	// CONFIRMAR EDICIÓN
 	// ==========================================
 
-	void _confirmarEdicion() {
-		setState(() {
-			_rutaActual = _ctrlRuta.text.trim();
-			_ctrlRuta.text = _rutaActual;
-			_editando = false;
-		});
+	Future<void> _confirmarEdicion() async {
+		await _guardarRuta(_ctrlRuta.text.trim());
 	}
 
 	// ==========================================
@@ -110,35 +105,43 @@ class _LibreOfficeState extends State<LibreOffice> {
 	// RESTABLECER RUTA POR DEFECTO
 	// ==========================================
 
-	void _restablecerRuta() {
-		setState(() {
-			_rutaActual = rutaLibreOffice;
-			_ctrlRuta.text = rutaLibreOffice;
-			_editando = false;
-		});
+	Future<void> _restablecerRuta() async {
+		await _guardarRuta(rutaLibreOffice);
 	}
 
-	// ==========================================
-	// GUARDAR Y COMPROBAR
-	// ==========================================
+	void _sincronizarRuta() {
+		if (!mounted || _editando) return;
+		_rutaActual = _conversor.ruta;
+		_ctrlRuta.text = _rutaActual;
+	}
 
-	Future<void> _guardarRuta() async {
-		if (_conversor.ocupado || _editando) return;
+	Future<void> _guardarMotor(String valor) async {
+		if (_ocupado || valor == _motor) return;
+		_cancelarEdicion();
+		await _conversor.guardarMotor(valor);
+	}
 
-		await _conversor.guardarRuta(_rutaActual);
+	Future<void> _guardarRuta(String valor) async {
+		if (_ocupado || !_habilitarLibre) return;
+		setState(() => _editando = false);
+		await _conversor.guardarRuta(valor);
+		if (mounted) _mensaje(_conversor.detalle);
+	}
 
-		if (!mounted) return;
+	void _mensaje(String texto) {
+		ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(texto)));
+	}
 
-		ScaffoldMessenger.of(context).showSnackBar(
-			SnackBar(
-				content: Text(
-					_conversor.disponible
-						? 'LibreOffice configurado correctamente.'
-						: _conversor.detalle,
-				),
-				duration: const Duration(seconds: 3),
-			),
-		);
+	Future<void> _comprobarLibreOffice() async {
+		if (_ocupado || _editando || !_habilitarLibre) return;
+		await _conversor.comprobar();
+		if (mounted) _mensaje(_conversor.detalle);
+	}
+
+	Future<void> _comprobarWord() async {
+		if (_ocupado || !_habilitarWord) return;
+		await _conversor.revalidar();
+		if (mounted) _mensaje(_conversor.detalle);
 	}
 
 	// ==========================================
@@ -263,7 +266,7 @@ class _LibreOfficeState extends State<LibreOffice> {
 						icono: Icons.check_rounded,
 						color: context.primaryPurple,
 						fondo: context.primaryPurple.withValues(alpha: 0.1),
-						tooltip: 'Confirmar edición',
+						tooltip: 'Guardar ruta',
 						onPressed: ocupado ? null : _confirmarEdicion,
 					),
 				],
@@ -276,22 +279,27 @@ class _LibreOfficeState extends State<LibreOffice> {
 	// ==========================================
 
 	Widget _estadoConversor(bool ocupado) {
-		final rutaPendiente = _rutaActual != _conversor.ruta;
-		final disponible = _conversor.disponible;
+		final rutaPendiente = !_habilitarLibre || _rutaActual != _conversor.ruta;
+		final disponible = _habilitarLibre && _conversor.disponible;
 
 		final String titulo;
 		final String detalle;
 		final IconData icono;
 		final Color color;
 
-		if (ocupado) {
+		if (!_habilitarLibre) {
+			titulo = 'Motor inactivo';
+			detalle = 'Selecciona LibreOffice para habilitarlo.';
+			icono = Icons.info_outline_rounded;
+			color = context.textGrey;
+		} else if (ocupado) {
 			titulo = 'Comprobando LibreOffice...';
 			detalle = _conversor.detalle;
 			icono = Icons.hourglass_empty_rounded;
 			color = context.primaryPurple;
 		} else if (rutaPendiente) {
 			titulo = 'Ruta pendiente de comprobación';
-			detalle = 'Guarda y comprueba la nueva ruta de LibreOffice.';
+			detalle = 'Comprueba la ruta guardada de LibreOffice.';
 			icono = Icons.info_outline_rounded;
 			color = context.primaryPurple;
 		} else if (disponible) {
@@ -368,9 +376,9 @@ class _LibreOfficeState extends State<LibreOffice> {
 					const SizedBox(height: 8),
 
 					Text(
-						disponible
-							? 'Formatos habilitados: PDF y DOCX.'
-							: 'Formatos habilitados: únicamente PDF.',
+						disponible && !rutaPendiente
+							? 'LibreOffice disponible para convertir DOCX.'
+							: 'LibreOffice pendiente o no disponible.',
 						style: TextStyle(
 							fontSize: 13,
 							color: context.textGrey,
@@ -378,6 +386,55 @@ class _LibreOfficeState extends State<LibreOffice> {
 					),
 				],
 			),
+		);
+	}
+
+	Widget _seccionMotor(bool habilitado, Widget contenido) {
+		return Column(
+			crossAxisAlignment: CrossAxisAlignment.start,
+			children: [
+				if (!habilitado) Padding(
+					padding: const EdgeInsets.only(bottom: 8),
+					child: Text('Motor inactivo', style: TextStyle(color: context.textGrey)),
+				),
+				ExcludeFocus(
+					excluding: !habilitado,
+					child: IgnorePointer(
+						ignoring: !habilitado,
+						child: Opacity(opacity: habilitado ? 1 : 0.45, child: contenido),
+					),
+				),
+			],
+		);
+	}
+
+	Widget _seccionWord() {
+		return Column(
+			crossAxisAlignment: CrossAxisAlignment.start,
+			children: [
+				Text('Microsoft Word', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: context.textDark)),
+				const SizedBox(height: 8),
+				Text('Detección automática mediante Word.Application. No requiere configurar una ruta.', style: TextStyle(fontSize: 14, color: context.textGrey)),
+				const SizedBox(height: 12),
+				Container(
+					width: double.infinity,
+					padding: const EdgeInsets.all(16),
+					decoration: BoxDecoration(color: context.surfaceGrey, borderRadius: BorderRadius.circular(context.radiusMd), border: Border.all(color: context.borderColor)),
+					child: Row(children: [
+						if (_comprobandoWord) const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
+						else Icon(_wordDisponible == true ? Icons.check_circle_rounded : _wordDisponible == false ? Icons.error_outline_rounded : Icons.info_outline_rounded, color: _wordDisponible == true ? Colors.green : _wordDisponible == false ? context.errorRed : context.primaryPurple),
+						const SizedBox(width: 12),
+						Expanded(child: Text(_detalleWord, style: TextStyle(color: context.textDark))),
+					]),
+				),
+				const SizedBox(height: 16),
+				ElevatedButton.icon(
+					onPressed: _ocupado || !_habilitarWord ? null : _comprobarWord,
+					icon: const Icon(Icons.check_circle_outline_rounded),
+					label: Text(_comprobandoWord ? 'Comprobando...' : 'Comprobar'),
+					style: ElevatedButton.styleFrom(backgroundColor: context.primaryPurple, foregroundColor: Colors.white),
+				),
+			],
 		);
 	}
 
@@ -390,7 +447,7 @@ class _LibreOfficeState extends State<LibreOffice> {
 		return ListenableBuilder(
 			listenable: _conversor,
 			builder: (context, _) {
-				final ocupado = _conversor.ocupado;
+				final ocupado = _ocupado;
 
 				return Align(
 					alignment: Alignment.topLeft,
@@ -409,96 +466,119 @@ class _LibreOfficeState extends State<LibreOffice> {
 								crossAxisAlignment: CrossAxisAlignment.start,
 								children: [
 
-									// ==========================================
-									// RUTA DE LIBREOFFICE
-									// ==========================================
-
-									Text(
-										'Ruta de LibreOffice',
-										style: TextStyle(
-											fontSize: 16,
-											fontWeight: FontWeight.bold,
-											color: context.textDark,
-										),
-									),
-
-									const SizedBox(height: 8),
-
-									Text(
-										'Selecciona el ejecutable soffice.exe '
-										'para habilitar la conversión de documentos Word a PDF.',
-										style: TextStyle(
-											fontSize: 14,
-											color: context.textGrey,
-										),
-									),
-
+									Text('Configuración de conversores', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: context.textDark)),
 									const SizedBox(height: 12),
-
-									_campoRuta(ocupado),
-
-									const SizedBox(height: 16),
-
-									OutlinedButton.icon(
-										onPressed: ocupado || _editando
-											? null
-											: _restablecerRuta,
-										icon: const Icon(
-											Icons.restart_alt_rounded,
+									Text('Motor de conversión preferido', style: TextStyle(fontSize: 14, color: context.textDark)),
+									for (final opcion in const {
+										'microsoft_word': 'Microsoft Word',
+										'libreoffice': 'LibreOffice',
+									}.entries)
+										RadioListTile<String>(
+											contentPadding: EdgeInsets.zero,
+											value: opcion.key,
+											groupValue: _motor,
+											activeColor: context.primaryPurple,
+											title: Text(opcion.value),
+											onChanged: ocupado ? null : (valor) { if (valor != null) _guardarMotor(valor); },
 										),
-										label: const Text(
-											'Restablecer ruta',
-										),
-										style: OutlinedButton.styleFrom(
-											foregroundColor: context.primaryPurple,
-											side: BorderSide(
-												color: context.borderColor,
+									const Divider(height: 32),
+									_seccionMotor(_habilitarWord, _seccionWord()),
+									const Divider(height: 32),
+									_seccionMotor(_habilitarLibre, Column(
+										crossAxisAlignment: CrossAxisAlignment.start,
+										children: [
+											// ==========================================
+											// RUTA DE LIBREOFFICE
+											// ==========================================
+
+											Text(
+												'Ruta de LibreOffice',
+												style: TextStyle(
+													fontSize: 16,
+													fontWeight: FontWeight.bold,
+													color: context.textDark,
+												),
 											),
-										),
-									),
 
-									const SizedBox(height: 32),
+											const SizedBox(height: 8),
 
-									// ==========================================
-									// ESTADO DEL CONVERSOR
-									// ==========================================
+											Text(
+												'Selecciona el ejecutable soffice.exe '
+												'para habilitar la conversión de documentos Word a PDF.',
+												style: TextStyle(
+													fontSize: 14,
+													color: context.textGrey,
+												),
+											),
 
-									Text(
-										'Estado del conversor',
-										style: TextStyle(
-											fontSize: 16,
-											fontWeight: FontWeight.bold,
-											color: context.textDark,
-										),
-									),
+											const SizedBox(height: 12),
 
-									const SizedBox(height: 12),
+											_campoRuta(ocupado || !_habilitarLibre),
 
-									_estadoConversor(ocupado),
+											const SizedBox(height: 16),
 
-									const SizedBox(height: 16),
+											OutlinedButton.icon(
+												onPressed: ocupado || _editando || !_habilitarLibre
+													? null
+													: _restablecerRuta,
+												icon: const Icon(
+													Icons.restart_alt_rounded,
+												),
+												label: const Text(
+													'Restablecer ruta',
+												),
+												style: OutlinedButton.styleFrom(
+													foregroundColor: context.primaryPurple,
+													side: BorderSide(
+														color: context.borderColor,
+													),
+												),
+											),
 
-									// ==========================================
-									// GUARDAR Y COMPROBAR
-									// ==========================================
+											const SizedBox(height: 32),
 
-									ElevatedButton.icon(
-										onPressed: ocupado || _editando
-											? null
-											: _guardarRuta,
-										icon: const Icon(
-											Icons.save_rounded,
-										),
-										label: Text(
-											ocupado
-												? 'Comprobando...'
-												: 'Guardar y comprobar',
-										),
-										style: ElevatedButton.styleFrom(
-											backgroundColor: context.primaryPurple,
-											foregroundColor: Colors.white,
-										),
-									),
+											// ==========================================
+											// ESTADO DEL CONVERSOR
+											// ==========================================
+
+											Text(
+												'Estado del conversor',
+												style: TextStyle(
+													fontSize: 16,
+													fontWeight: FontWeight.bold,
+													color: context.textDark,
+												),
+											),
+
+											const SizedBox(height: 12),
+
+											_estadoConversor(_habilitarLibre && _conversor.ocupado),
+
+											const SizedBox(height: 16),
+
+											// ==========================================
+											// COMPROBAR
+											// ==========================================
+
+											ElevatedButton.icon(
+												onPressed: ocupado || _editando || !_habilitarLibre
+													? null
+													: _comprobarLibreOffice,
+												icon: const Icon(
+													Icons.check_circle_outline_rounded,
+												),
+												label: Text(
+													ocupado
+														? 'Comprobando...'
+														: 'Comprobar',
+												),
+												style: ElevatedButton.styleFrom(
+													backgroundColor: context.primaryPurple,
+													foregroundColor: Colors.white,
+												),
+											),
+										],
+									)),
 								],
 							),
 						),
