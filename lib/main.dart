@@ -21,6 +21,7 @@ void main() async {
 
 	// Inicializar JSON Storage
 	await JsonStorage.init();
+	await ConversorService.instancia.inicializar();
 
 	// Iniciar la API de Java en segundo plano
 	String? errorInicio;
@@ -33,9 +34,6 @@ void main() async {
 
 	// Iniciar la app
 	runApp(ProviderScope(child: FirmadorApp(errorInicio: errorInicio)));
-	if (errorInicio == null) {
-		unawaited(ConversorService.instancia.inicializar());
-	}
 }
 
 class FirmadorApp extends StatefulWidget {
@@ -121,3 +119,5 @@ class _FirmadorAppState extends State<FirmadorApp> with WidgetsBindingObserver, 
 		);
 	}
 }
+
+

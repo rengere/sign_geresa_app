@@ -251,7 +251,7 @@ class _SignScreenState extends State<SignScreen> {
 			await _procesarArchivo(context, path, nombre);
 			return;
 		}
-		if (_esDocx(nombre) && await ConversorService.instancia.prepararWord()) {
+		if (_esDocx(nombre) && ConversorService.instancia.disponible && !ConversorService.instancia.ocupado) {
 			if (context.mounted) await _procesarArchivo(context, path, nombre);
 			return;
 		}
@@ -282,7 +282,9 @@ class _SignScreenState extends State<SignScreen> {
 					titulo: ConversorService.instancia.disponible ? 'Arrastra tu documento (PDF o Word) aquí' : 'Arrastra tu documento PDF aquí',
 					subtitulo: 'o haz clic para seleccionarlo',
 					tamanoMaximoMB: 15,
-					formatosPermitidos: ConversorService.instancia.disponible ? ['pdf', 'docx', 'doc'] : ['pdf'],
+					mostrarFormatos: true,
+					verificandoConfiguracion: ConversorService.instancia.validandoConfiguracion,
+					formatosPermitidos: ConversorService.instancia.disponible ? ['docx', 'pdf'] : ['pdf'],
 					mensajeProcesando: _mensajeCarga,
 					onFileDropped: (path, nombre) => _recibirDocumento(context, path, nombre),
 					),

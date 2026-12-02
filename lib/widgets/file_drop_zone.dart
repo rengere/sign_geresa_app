@@ -15,6 +15,8 @@ class FileDropZone extends StatefulWidget {
 	final List<String> formatosPermitidos;
 	final FutureOr<void> Function(String path, String nombre) onFileDropped;
 	final String mensajeProcesando;
+	final bool mostrarFormatos;
+	final bool verificandoConfiguracion;
 
 	const FileDropZone({
 		super.key,
@@ -26,6 +28,8 @@ class FileDropZone extends StatefulWidget {
 		required this.formatosPermitidos,
 		required this.onFileDropped,
 		this.mensajeProcesando = 'Procesando documento...',
+		this.mostrarFormatos = false,
+		this.verificandoConfiguracion = false,
 	}) : assert(tamanoMaximoMB == null || tamanoMaximoMB > 0),
 		assert(formatosPermitidos.length > 0);
 
@@ -96,7 +100,7 @@ class _FileDropZoneState extends State<FileDropZone> {
 	}
 
 	Future<void> _ejecutar({String? ruta}) async {
-		if (_ocupado || !mounted) return;
+		if (_ocupado || widget.verificandoConfiguracion || !mounted) return;
 		setState(() {
 			_ocupado = true;
 			_seleccionando = ruta == null;
@@ -124,7 +128,7 @@ class _FileDropZoneState extends State<FileDropZone> {
 	@override
 	Widget build(BuildContext context) {
 		return DropTarget(
-			onDragEntered: (_) { if (!_ocupado) setState(() => _isDragging = true); },
+			onDragEntered: (_) { if (!_ocupado && !widget.verificandoConfiguracion) setState(() => _isDragging = true); },
 			onDragExited: (_) => setState(() => _isDragging = false),
 			onDragDone: (details) {
 				setState(() => _isDragging = false);
@@ -147,12 +151,16 @@ class _FileDropZoneState extends State<FileDropZone> {
 				child: Material(
 					color: Colors.transparent,
 					child: InkWell(
-						onTap: _ocupado ? null : () => _ejecutar(),
+						onTap: _ocupado || widget.verificandoConfiguracion ? null : () => _ejecutar(),
 						borderRadius: BorderRadius.circular(context.radiusXl),
 						child: Column(
 							mainAxisAlignment: MainAxisAlignment.center,
 							children: [
-								if (_ocupado) ...[
+								if (widget.verificandoConfiguracion && !_ocupado) ...[
+									CircularProgressIndicator(color: context.primaryPurple),
+									const SizedBox(height: AppTheme.spaceLg),
+									const Text('Comprobando configuración...', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+								] else if (_ocupado) ...[
 									CircularProgressIndicator(color: context.primaryPurple),
 									const SizedBox(height: AppTheme.spaceLg),
 									Text(_seleccionando ? 'Seleccionando documento...' : widget.mensajeProcesando, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: context.textDark)),
@@ -179,6 +187,24 @@ class _FileDropZoneState extends State<FileDropZone> {
 										color: context.textGrey,
 									),
 								),
+								if (widget.mostrarFormatos) ...[
+									const SizedBox(height: 12),
+									Wrap(
+										spacing: 10,
+										alignment: WrapAlignment.center,
+										children: [
+											for (final formato in _extensionesPermitidas)
+												Container(
+													padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+													decoration: BoxDecoration(
+														color: formato == 'pdf' ? const Color(0xFFFEE2E2) : const Color(0xFFDBEAFE),
+														borderRadius: BorderRadius.circular(8),
+													),
+													child: Text(formato.toUpperCase(), style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: formato == 'pdf' ? const Color(0xFFB91C1C) : const Color(0xFF1D4ED8))),
+												),
+										],
+									),
+								],
 								if (widget.tamanoMaximoMB != null) ...[
 									const SizedBox(height: AppTheme.spaceSm),
 									Text(

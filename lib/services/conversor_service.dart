@@ -9,6 +9,7 @@ class ConversorService extends ChangeNotifier {
 	static final instancia = ConversorService._();
 	ConversorService._();
 	static const clave = 'ruta_libreoffice';
+	static const claveValidacion = 'validacion_conversor';
 	static const claveMotor = 'motor_conversor';
 	static const word = 'microsoft_word';
 	static const libre = 'libreoffice';
@@ -17,24 +18,43 @@ class ConversorService extends ChangeNotifier {
 	String detalle = 'Conversor sin comprobar';
 	bool disponible = false;
 	bool ocupado = false;
+	bool validandoConfiguracion = false;
 
-	Future<void> inicializar() => _validar(inicial: true);
-	Future<void> guardarRuta(String valor) => _validar(nuevaRuta: valor);
-	Future<void> guardarMotor(String valor) => _validar(nuevoMotor: valor);
+	// Solo recupera la configuración; no ejecuta Word ni LibreOffice.
+	Future<void> inicializar() async {
+		motor = JsonStorage.getJson(claveMotor) == libre ? libre : word;
+		final valor = JsonStorage.getJson(clave);
+		ruta = valor is String ? valor : rutaLibreOffice;
+		final guardado = JsonStorage.getJson(claveValidacion);
+		final coincide = guardado is Map && guardado['motor'] == motor && guardado['ruta'] == ruta;
+		disponible = coincide && guardado is Map && guardado['disponible'] == true;
+		detalle = coincide && guardado is Map ? (guardado['detalle']?.toString() ?? 'Conversor sin comprobar') : 'Conversor sin comprobar';
+		notifyListeners();
+	}
+
+	Future<void> _guardarValidacion() => JsonStorage.setJson(claveValidacion, {
+		'motor': motor,
+		'ruta': ruta,
+		'disponible': disponible,
+		'detalle': detalle,
+		'fecha': DateTime.now().toIso8601String(),
+	});
+	Future<void> guardarRuta(String valor) => _validar(nuevaRuta: valor, completa: true);
+	Future<void> guardarMotor(String valor) => _validar(nuevoMotor: valor, completa: true);
 	Future<void> comprobar() => _validar(completa: true);
-	Future<void> revalidar() => _validar();
+	Future<void> revalidar() => _validar(completa: true);
 
-	Future<void> _validar({bool inicial = false, String? nuevaRuta, String? nuevoMotor, bool completa = false}) async {
+	Future<void> _validar({String? nuevaRuta, String? nuevoMotor, bool completa = false}) async {
 		if (ocupado) return;
 		ocupado = true;
+		validandoConfiguracion = true;
 		disponible = false;
 		detalle = 'Comprobando conversor...';
 		notifyListeners();
 		try {
-			if (inicial) {
-				await JsonStorage.crearStringSiNoExiste(clave, rutaLibreOffice);
-				await JsonStorage.crearStringSiNoExiste(claveMotor, word);
-			}
+			await JsonStorage.setJson(claveValidacion, null);
+			await JsonStorage.crearStringSiNoExiste(clave, rutaLibreOffice);
+			await JsonStorage.crearStringSiNoExiste(claveMotor, word);
 			if (nuevoMotor != null) {
 				if (nuevoMotor != word && nuevoMotor != libre) throw ArgumentError('Motor inválido');
 				await JsonStorage.setString(claveMotor, nuevoMotor);
@@ -44,7 +64,7 @@ class ConversorService extends ChangeNotifier {
 			motor = guardado == libre ? libre : word;
 			if (guardado != motor) await JsonStorage.setString(claveMotor, motor);
 			final valor = JsonStorage.getJson(clave);
-			ruta = valor is String ? valor : '';
+			ruta = valor is String ? valor : rutaLibreOffice;
 			notifyListeners();
 			if (motor == word) {
 				final version = await _word();
@@ -59,10 +79,14 @@ class ConversorService extends ChangeNotifier {
 				detalle = 'Conversión de prueba satisfactoria. $detalle';
 			}
 			disponible = true;
+			await _guardarValidacion();
 		} catch (e) {
+			disponible = false;
 			detalle = '$e';
+			try { await _guardarValidacion(); } catch (error) { debugPrint('[Conversor] No se pudo guardar la validación: $error'); }
 		} finally {
 			ocupado = false;
+			validandoConfiguracion = false;
 			notifyListeners();
 		}
 	}
@@ -155,14 +179,7 @@ Write-Output $version''',
 		await _convertir(Uint8List.fromList(ascii.encode(r'{\rtf1\ansi Prueba de conversion GERESA}')), prueba: true);
 	}
 
-	Future<bool> prepararWord() async {
-		if (!disponible || ocupado) return false;
-		if (motor == libre && !await File(ruta).exists()) {
-			registrarError('LibreOffice no encontrado.');
-			return false;
-		}
-		return disponible && !ocupado;
-	}
+	Future<bool> prepararWord() async => disponible && !ocupado;
 
 	Future<Uint8List> convertirWordAPdf({required Uint8List docxBytes, required String nombreArchivo}) async {
 		if (ocupado || !disponible) throw StateError('Conversor no disponible.');
@@ -178,7 +195,7 @@ Write-Output $version''',
 	}
 
 	void registrarError(String error) {
-		disponible = false;
+		// Un fallo de un documento no invalida la configuración comprobada.
 		detalle = error;
 		notifyListeners();
 	}
