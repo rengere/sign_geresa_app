@@ -73,7 +73,7 @@ class ArchivoFila extends StatelessWidget {
 												color: context.accentCoral.withValues(alpha: 0.12),
 												borderRadius: BorderRadius.circular(context.radiusSm),
 											),
-											child: Icon(Icons.picture_as_pdf_rounded, size: 20, color: context.accentCoral),
+											child: Icon(archivo.esWord ? Icons.description_rounded : Icons.picture_as_pdf_rounded, size: 20, color: archivo.esWord ? Colors.blue : context.accentCoral),
 										),
 										const SizedBox(width: 12),
 										if (archivo.esCompartido) ...[

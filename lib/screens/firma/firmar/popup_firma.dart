@@ -11,6 +11,7 @@ enum _EstadoDialogoFirma { confirmarVb, pin, cargando, exito, error }
 
 class PopupFirma extends StatefulWidget {
 	final Uint8List pdfBytes;
+	final Uint8List? docxBytes;
 	final String nombreArchivo;
 	final String? rutaDestinoFinal; // Ruta final (Firmados o Proyectados)
 	final bool esVistoBueno;
@@ -28,6 +29,7 @@ class PopupFirma extends StatefulWidget {
 	const PopupFirma({
 		super.key,
 		required this.pdfBytes,
+		this.docxBytes,
 		required this.nombreArchivo,
 		this.rutaDestinoFinal, // <-- Solo el destino
 		this.esVistoBueno = false,
@@ -107,7 +109,8 @@ class _PopupFirmaState extends State<PopupFirma> {
 		final ahora = DateTime.now();
 		final timestamp = '${ahora.day.toString().padLeft(2, '0')}-${ahora.month.toString().padLeft(2, '0')}-${ahora.year}_${ahora.hour.toString().padLeft(2, '0')}-${ahora.minute.toString().padLeft(2, '0')}-${ahora.second.toString().padLeft(2, '0')}';
 		final nombreBase = widget.nombreArchivo.toLowerCase().endsWith('.pdf') ? widget.nombreArchivo.substring(0, widget.nombreArchivo.length - 4) : widget.nombreArchivo;
-		final nombreBackup = widget.sesionAnexos?.nombrePdf ?? '${nombreBase}_$timestamp.pdf';
+		final nombrePdf = widget.sesionAnexos?.nombrePdf ?? '${nombreBase}_$timestamp.pdf';
+		final nombreBackup = widget.docxBytes == null ? nombrePdf : '${nombrePdf.substring(0, nombrePdf.length - 4)}.docx';
 		final carpetaDestino = widget.rutaDestinoFinal;
 		if (carpetaDestino == null || carpetaDestino.isEmpty) {
 			throw StateError('No hay destino local para el PDF principal.');
@@ -173,10 +176,9 @@ class _PopupFirmaState extends State<PopupFirma> {
 	String _forzarNombreCorrecto(String rutaIngresada, {required String nombreFallback}) {
 		String nombre = rutaIngresada.split(Platform.pathSeparator).last.trim();
 		if (nombre.isEmpty) nombre = nombreFallback;
-		if (nombre.toLowerCase().endsWith('.pdf')) {
-			nombre = nombre.substring(0, nombre.length - 4);
-		}
-		return '$nombre.pdf';
+		if (nombre.toLowerCase().endsWith('.pdf')) nombre = nombre.substring(0, nombre.length - 4);
+		if (nombre.toLowerCase().endsWith('.docx')) nombre = nombre.substring(0, nombre.length - 5);
+		return '$nombre.${widget.docxBytes == null ? 'pdf' : 'docx'}';
 	}
 
 	Future<void> _guardarComo() async {
@@ -187,13 +189,13 @@ class _PopupFirmaState extends State<PopupFirma> {
 			? widget.nombreArchivo.substring(0, widget.nombreArchivo.length - 4)
 			: widget.nombreArchivo;
 		final sufijo = _getSufijoConfigurado();
-		final nombreSugerido = '$nombreBase[$sufijo].pdf';
+		final nombreSugerido = '$nombreBase[$sufijo].${widget.docxBytes == null ? 'pdf' : 'docx'}';
 
 		final rutaDestino = await FilePicker.platform.saveFile(
 			dialogTitle: 'Guardar documento',
 			fileName: nombreSugerido,
 			type: FileType.custom,
-			allowedExtensions: ['pdf'],
+			allowedExtensions: [widget.docxBytes == null ? 'pdf' : 'docx'],
 		);
 
 		if (rutaDestino == null) return;
@@ -251,18 +253,24 @@ class _PopupFirmaState extends State<PopupFirma> {
 
 	Widget _buildConfirmarVb(BuildContext context) {
 		return AlertDialog(
-			title: const Text('Guardar visto bueno'),
-			content: const Text('¿Deseas guardar el documento con el visto bueno?'),
+			title: const Text('Confirmar visto bueno'),
+			content: const Text('¿Deseas confirmar el visto bueno del documento?'),
 			actions: [
-				TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancelar')),
-				ElevatedButton(onPressed: () {
-					if (_estado != _EstadoDialogoFirma.confirmarVb) return;
-					setState(() {
-						_pdfFirmado = widget.pdfBytes;
-						_estado = _EstadoDialogoFirma.cargando;
-					});
-					_finalizarGuardado();
-				}, child: const Text('Guardar documento')),
+				TextButton(
+					onPressed: () => Navigator.of(context).pop(false),
+					child: const Text('Cancelar'),
+				),
+				ElevatedButton(
+					onPressed: () {
+						if (_estado != _EstadoDialogoFirma.confirmarVb) return;
+						setState(() {
+							_pdfFirmado = widget.docxBytes ?? widget.pdfBytes;
+							_estado = _EstadoDialogoFirma.cargando;
+						});
+						_finalizarGuardado();
+					},
+					child: const Text('Confirmar visto bueno'),
+				),
 			],
 		);
 	}

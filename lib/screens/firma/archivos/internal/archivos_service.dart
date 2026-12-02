@@ -40,7 +40,7 @@ class ArchivosService {
 		);
 	}
 
-	Future<List<ArchivoPdf>> listar(String rutaCarpeta) async {
+	Future<List<ArchivoPdf>> listar(String rutaCarpeta, {bool incluirWord = false}) async {
 		final dir = Directory(rutaCarpeta);
 		if (!await dir.exists()) {
 			throw FileSystemException('La carpeta no existe', rutaCarpeta);
@@ -51,7 +51,7 @@ class ArchivosService {
 		await for (final entidad in dir.list(followLinks: false)) {
 			final nombre = p.basename(entidad.path);
 			if (nombre.startsWith(prefijoEliminado) || nombre.startsWith(prefijoFirmado)) continue;
-			if (entidad is File && nombre.toLowerCase().endsWith('.pdf')) {
+			if (entidad is File && (nombre.toLowerCase().endsWith('.pdf') || (incluirWord && nombre.toLowerCase().endsWith('.docx') && !nombre.startsWith(r'~$')))) {
 				resultado.add(await _crearArchivoPdf(entidad, notasRaiz));
 			} else if (entidad is Directory && nombre.startsWith('@') && nombre.length > 1) {
 				// Solo buscar el documento principal, nunca listar los referenciales.
@@ -119,7 +119,7 @@ class ArchivosService {
 		var destino = '$carpetaDestino$_sep${archivo.nombre}';
 		var i = 1;
 		while (await File(destino).exists()) {
-			destino = '$carpetaDestino$_sep${archivo.nombreSinExtension} ($i).pdf';
+			destino = '$carpetaDestino$_sep${archivo.nombreSinExtension} ($i).${archivo.esWord ? 'docx' : 'pdf'}';
 			i++;
 		}
 		await File(archivo.ruta).copy(destino);

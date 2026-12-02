@@ -19,9 +19,12 @@ class ArchivoPdf {
 		this.esCompartido = false,
 	});
 
+	bool get esWord => nombre.toLowerCase().endsWith('.docx');
+
 	String get carpeta => File(ruta).parent.path;
 
 	String get nombreSinExtension {
+		if (esWord) return nombre.substring(0, nombre.length - 5);
 		return nombre.toLowerCase().endsWith('.pdf') ? nombre.substring(0, nombre.length - 4) : nombre;
 	}
 

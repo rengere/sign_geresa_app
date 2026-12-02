@@ -111,6 +111,7 @@ class _SignScreenState extends State<SignScreen> {
 						nombreFirmante: titular?.nombre ?? '',
 						dniFirmante: titular?.dni ?? '',
 						rutaArchivoOriginal: path,
+						wordOriginalBytes: _esDocx(nombre) ? bytesOriginales : null,
 						alConfirmar: (ctx, datos) => _confirmarEditor(ctx, datos, nombreFinal),
 					),
 				),
@@ -151,6 +152,7 @@ class _SignScreenState extends State<SignScreen> {
 				barrierDismissible: false,
 				builder: (_) => PopupFirma(
 					pdfBytes: pdfProcesado,
+					docxBytes: resultadoEditor['docxBytes'] as Uint8List?,
 					nombreArchivo: nombreFinal,
 					rutaDestinoFinal: sesionAnexos?.destino ?? rutaDestino,
 					sesionAnexos: sesionAnexos,

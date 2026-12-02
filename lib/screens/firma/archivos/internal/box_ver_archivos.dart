@@ -1,3 +1,4 @@
+import 'package:firmador_geresa/services/conversor_service.dart';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
@@ -83,7 +84,7 @@ class _BoxVerArchivosState extends State<BoxVerArchivos> {
 		setState(() => _cargando = true);
 		try {
 			final String rutaALeer = _rutaActual ?? widget.rutaCarpetaPrincipal;
-			final lista = await _service.listar(rutaALeer);
+			final lista = await _service.listar(rutaALeer, incluirWord: widget.tipo == 'proyectados');
 
 			if (!mounted) return;
 			setState(() {
@@ -326,7 +327,8 @@ class _BoxVerArchivosState extends State<BoxVerArchivos> {
 	Future<void> _firmarDocumentoProyectado(ArchivoPdf archivo) async {
 		bool cargaAbierta = false;
 		try {
-			final bytes = await File(archivo.ruta).readAsBytes();
+			final original = await File(archivo.ruta).readAsBytes();
+			final bytes = archivo.esWord ? await ConversorService.instancia.convertirWordAPdf(docxBytes: original, nombreArchivo: archivo.nombre) : original;
 
 			final api = ApiService();
 			TitularCertificado? titular;
@@ -376,6 +378,7 @@ class _BoxVerArchivosState extends State<BoxVerArchivos> {
 						nombreFirmante: titular?.nombre ?? '',
 						dniFirmante: titular?.dni ?? '',
 						rutaArchivoOriginal: archivo.ruta,
+						wordOriginalBytes: archivo.esWord ? original : null,
 						alConfirmar: (ctx, datos) => _confirmarEditor(ctx, datos, archivo),
 					),
 				),
@@ -410,11 +413,12 @@ class _BoxVerArchivosState extends State<BoxVerArchivos> {
 				barrierDismissible: false,
 				builder: (_) => PopupFirma(
 					pdfBytes: pdfProcesado,
-					nombreArchivo: archivo.nombre,
+					nombreArchivo: archivo.esWord ? '${archivo.nombreSinExtension}.pdf' : archivo.nombre,
+					docxBytes: resultadoEditor['docxBytes'] as Uint8List?,
 					rutaDestinoFinal: sesion?.destino ?? (requiereFirma ? rutaFirmados : rutaProyectados),
 					sesionAnexos: sesion,
 					anexosPendientes: (resultadoEditor['anexosPendientes'] as List?)?.cast<File>() ?? <File>[],
-					alGuardarFirma: requiereFirma ? () => _service.marcarFirmado(archivo) : () => File(archivo.ruta).writeAsBytes(pdfProcesado, flush: true).then<void>((_) {}),
+					alGuardarFirma: requiereFirma ? () => _service.marcarFirmado(archivo) : archivo.esWord ? null : () => File(archivo.ruta).writeAsBytes(pdfProcesado, flush: true).then<void>((_) {}),
 					esVistoBueno: !requiereFirma,
 					imagenSello: resultadoEditor['imagenSello'],
 					pagina: resultadoEditor['pagina'],
@@ -452,6 +456,7 @@ class _BoxVerArchivosState extends State<BoxVerArchivos> {
 	}
 
 	Future<void> _verEnApp(ArchivoPdf a) async {
+		if (a.esWord) return _firmarDocumentoProyectado(a);
 		await showDialog(
 			context: context,
 			builder: (_) => VisorPdfNotasDialog( 
@@ -476,10 +481,11 @@ class _BoxVerArchivosState extends State<BoxVerArchivos> {
 				dialogTitle: 'Guardar copia de ${a.nombre}',
 				fileName: a.nombre,
 				type: FileType.custom,
-				allowedExtensions: ['pdf'],
+				allowedExtensions: [a.esWord ? 'docx' : 'pdf'],
 			);
 			if (destino == null) return null;
-			final ruta = destino.toLowerCase().endsWith('.pdf') ? destino : '$destino.pdf';
+			final ext = a.esWord ? '.docx' : '.pdf';
+			final ruta = destino.toLowerCase().endsWith(ext) ? destino : '$destino$ext';
 			await _service.guardarComo(a, ruta);
 			return 'Copia guardada correctamente';
 		});
@@ -715,6 +721,7 @@ class _BoxVerArchivosState extends State<BoxVerArchivos> {
 															children: carpetasFiltradas.map((rutaData) {
 																return _CarpetaValidada(
 																	rutaData: rutaData,
+																	incluirWord: widget.tipo == 'proyectados',
 																	service: _service,
 																	onEnter: () => _entrarCarpeta(rutaData),
 																);
@@ -728,7 +735,7 @@ class _BoxVerArchivosState extends State<BoxVerArchivos> {
 										if (filtrados.isEmpty && (!enRaiz || carpetasFiltradas.isEmpty))
 											_estado(
 												icono: Icons.picture_as_pdf_outlined, 
-												titulo: 'No hay archivos PDF', 
+												titulo: widget.tipo == 'proyectados' ? 'No hay documentos' : 'No hay archivos PDF', 
 												mensaje: 'La carpeta está vacía o no coincide con la búsqueda.', 
 												textoBoton: 'Actualizar', 
 												onBoton: _cargar
@@ -787,11 +794,13 @@ class _CarpetaValidada extends StatefulWidget {
 	final Map<String, dynamic> rutaData;
 	final ArchivosService service;
 	final VoidCallback onEnter;
+	final bool incluirWord;
 
 	const _CarpetaValidada({
 		required this.rutaData,
 		required this.service,
 		required this.onEnter,
+		required this.incluirWord,
 	});
 
 	@override
@@ -810,7 +819,7 @@ class _CarpetaValidadaState extends State<_CarpetaValidada> {
 	Future<bool> _verificarArchivos() async {
 		try {
 			final ruta = widget.rutaData['ruta'] as String;
-			final archivos = await widget.service.listar(ruta);
+			final archivos = await widget.service.listar(ruta, incluirWord: widget.incluirWord);
 			return archivos.isNotEmpty;
 		} catch (_) {
 			return false;

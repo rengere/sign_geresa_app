@@ -1,5 +1,10 @@
+import 'dart:async';
+import 'package:flutter/foundation.dart';
+import 'package:firmador_geresa/services/word_edicion_service.dart';
+import 'package:firmador_geresa/services/conversor_service.dart';
 import 'dart:io';
 import 'visor_anexo.dart';
+import 'bloqueo_word.dart';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:firmador_geresa/assets/tools/files_manag/folder_path_nxc.dart';
@@ -47,6 +52,7 @@ class EditorFirmaModal extends StatefulWidget {
 	final String nombreFirmante;
 	final String dniFirmante;
 	final Future<bool> Function(BuildContext, Map<String, dynamic>)? alConfirmar;
+	final Uint8List? wordOriginalBytes;
 	final String? rutaArchivoOriginal; // <-- NUEVO PARÁMETRO
 
 	const EditorFirmaModal({
@@ -59,6 +65,7 @@ class EditorFirmaModal extends StatefulWidget {
 		required this.dniFirmante,
 		this.alConfirmar,
 		this.rutaArchivoOriginal,
+		this.wordOriginalBytes,
 	});
 
 	@override
@@ -118,7 +125,98 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 		anchoFirma: _ladoVb, altoFirma: _ladoVb, ladoImagen: _lado,
 	);
 	bool _procesando = false;
+	bool get _esWord => widget.wordOriginalBytes != null && widget.rutaArchivoOriginal != null;
+	Uint8List? _wordGuardado;
+	Timer? _vigilarWord;
+	bool _actualizandoWord = false;
+	String _estadoWord = 'incierto';
+	bool _consultandoWord = false;
+	bool _abriendoWord = false;
+	bool _cerrandoWord = false;
+	bool get _bloqueoWord => _esWord && (_estadoWord != 'cerrado' || _abriendoWord || _cerrandoWord || _wordDesactualizado);
+
+	Future<void> _vigilarEstadoWord() async {
+		if (!mounted || !_esWord || _consultandoWord || _abriendoWord || _cerrandoWord || _procesando) return;
+		_consultandoWord = true;
+		try {
+			final estado = await WordEdicionService.estado(widget.rutaArchivoOriginal!);
+			if (!mounted || _abriendoWord || _cerrandoWord || _procesando) return;
+			// Mantener el bloqueo hasta comprobar la ultima version guardada.
+			if (estado != 'cerrado' && mounted) setState(() => _estadoWord = estado);
+			await _actualizarWord();
+			if (mounted) setState(() => _estadoWord = estado);
+		} finally { _consultandoWord = false; }
+	}
+
+	Future<void> _forzarCierreWord() async {
+		if (_cerrandoWord || _abriendoWord || _procesando) return;
+		setState(() => _cerrandoWord = true);
+		try {
+			await mostrarCierreWord(context, widget.rutaArchivoOriginal!);
+		} finally {
+			if (mounted) {
+				setState(() { _cerrandoWord = false; _estadoWord = 'incierto'; });
+				await _vigilarEstadoWord();
+			}
+		}
+	}
+
+	bool _wordDesactualizado = false;
+	int _revisionVista = 0;
+	late Uint8List _pdfBase;
+
+	Future<void> _editarWord() async {
+		if (_abriendoWord || _cerrandoWord || _procesando) return;
+		setState(() { _abriendoWord = true; _estadoWord = 'incierto'; });
+		try { await WordEdicionService.abrir(widget.rutaArchivoOriginal!); }
+		catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e'))); }
+		finally {
+			if (mounted) { setState(() => _abriendoWord = false); await _vigilarEstadoWord(); }
+		}
+	}
+
+	Future<void> _actualizarWord() async {
+		if (!mounted || !_esWord || _procesando || _actualizandoWord || _cargandoAnexos ) return;
+		_actualizandoWord = true;
+		try {
+			final archivo = File(widget.rutaArchivoOriginal!);
+			final bytes = await archivo.readAsBytes();
+			if (listEquals(bytes, _wordGuardado)) { if (mounted && _wordDesactualizado) setState(() => _wordDesactualizado = false); return; }
+			if (!mounted) return;
+			setState(() => _wordDesactualizado = true);
+			if (_referenciales.isNotEmpty) return;
+			final pdf = await ConversorService.instancia.convertirWordAPdf(docxBytes: bytes, nombreArchivo: archivo.path);
+			if (!mounted || !listEquals(bytes, await archivo.readAsBytes())) return;
+			if (!mounted) return;
+			final doc = sf.PdfDocument(inputBytes: pdf);
+			final total = doc.pages.count;
+			doc.dispose();
+			setState(() {
+				if (_paginaFirma > total) {
+					_paginaFirma = total;
+					_paginaCtrl.text = '$total';
+					_posicionPorcentual = null;
+					_posicionCorrelativo = null;
+					_posicionQr = null;
+				}
+				_vbPosiciones.removeWhere((pagina, _) => pagina > total);
+				_wordGuardado = bytes;
+				_pdfBase = pdf;
+				_documentoUnido = pdf;
+				_revisionVista++;
+				_wordDesactualizado = false;
+			});
+			ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Word actualizado. Revisa las posiciones de las herramientas.')));
+		} catch (e) {
+			if (mounted && !_wordDesactualizado) setState(() => _wordDesactualizado = true);
+		} finally {
+			_actualizandoWord = false;
+			if (mounted) setState(() {});
+		}
+	}
+
 	bool _foliarDocumento = false;
+	bool _convertirVbAPdf = true;
 	bool _documentoYaFirmado = false;
 
 	double _fuenteCorrelativo = 12.0;
@@ -155,7 +253,13 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 	void initState() {
 		super.initState();
 		_cargarConfiguracionFirma();
-		_documentoUnido = widget.pdfBytes;
+		_pdfBase = widget.pdfBytes;
+		_documentoUnido = _pdfBase;
+		_wordGuardado = widget.wordOriginalBytes;
+		if (_esWord) {
+			_vigilarWord = Timer.periodic(const Duration(seconds: 2), (_) => _vigilarEstadoWord());
+			_vigilarEstadoWord();
+		}
 		_nombreFirmante = widget.nombreFirmante;
 		_dniFirmante = widget.dniFirmante;
 		_hardwareDisponible = _nombreFirmante.isNotEmpty && _dniFirmante.isNotEmpty;
@@ -166,6 +270,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 
 	@override
 	void dispose() {
+		_vigilarWord?.cancel();
 		_detector.detener();
 		_paginaCtrl.dispose();
 		_correlativoCtrl.dispose();
@@ -198,7 +303,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 
 	Future<void> _verificarSiFirmado() async {
 		try {
-			final yaFirmado = await ApiService().estaFirmado(pdfBytes: widget.pdfBytes, nombreArchivo: widget.nombreArchivo);
+			final yaFirmado = await ApiService().estaFirmado(pdfBytes: _pdfBase, nombreArchivo: widget.nombreArchivo);
 			if (mounted) setState(() => _documentoYaFirmado = yaFirmado);
 		} catch (e) {
 			debugPrint('Error verificando estado del documento: $e');
@@ -263,14 +368,14 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 
 	Future<void> _actualizarDocumentoUnido() async {
 		if (_referenciales.isEmpty) {
-			setState(() => _documentoUnido = widget.pdfBytes);
+			setState(() => _documentoUnido = _pdfBase);
 			return;
 		}
 
 		setState(() => _procesando = true);
 		try {
 			final documentoFinal = sf.PdfDocument();
-			final List<Uint8List> todosLosPdfs = [widget.pdfBytes, ..._referenciales.map((r) => r.bytes)];
+			final List<Uint8List> todosLosPdfs = [_pdfBase, ..._referenciales.map((r) => r.bytes)];
 			sf.PdfSection? seccion;
 
 			for (final bytesPdf in todosLosPdfs) {
@@ -642,7 +747,12 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 	}
 
 	Future<void> _confirmar() async {
-		if (_procesando) return;
+		if (_procesando || _bloqueoWord || _actualizandoWord || _wordDesactualizado || _tamanos.isEmpty) return;
+		if (_esWord && await WordEdicionService.estado(widget.rutaArchivoOriginal!) != 'cerrado') {
+			if (mounted) setState(() => _estadoWord = 'incierto');
+			return;
+		}
+		if (!mounted || _procesando || _bloqueoWord) return;
 		if (_anexoSeleccionado != null) return;
 		if (_cargandoAnexos || _reinicioPendiente) return;
 		if (_esModoVistoBueno ? !_hayVb : _posicionPorcentual == null) return;
@@ -660,10 +770,13 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 		_detector.pausar();
 
 		try {
+			if (_esWord && !listEquals(_wordGuardado, await File(widget.rutaArchivoOriginal!).readAsBytes())) {
+				throw StateError('El Word cambio. Espera la actualizacion de la vista previa.');
+			}
 			bool yaFirmado = false;
 			if (_foliarDocumento) {
 				try {
-					yaFirmado = await ApiService().estaFirmado(pdfBytes: widget.pdfBytes, nombreArchivo: widget.nombreArchivo);
+					yaFirmado = await ApiService().estaFirmado(pdfBytes: _pdfBase, nombreArchivo: widget.nombreArchivo);
 				} catch (e) {
 					debugPrint('Error verificando firma para foliado: $e');
 				}
@@ -676,14 +789,66 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 			final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
 			final pngBytes = byteData!.buffer.asUint8List();
 
+			if (_esWord && _esModoVistoBueno && !_convertirVbAPdf) {
+				if (_referenciales.isNotEmpty) throw StateError('No se pueden unir PDF al DOCX. Usa documentos referenciales por enlace.');
+				final objetos = <Map<String, dynamic>>[];
+				void agregar(String tipo, int pagina, double x, double y, double ancho, double alto, Map<String, dynamic> datos) {
+					objetos.add({'tipo': tipo, 'pagina': pagina, 'x': x, 'y': y, 'ancho': ancho, 'alto': alto, ...datos});
+				}
+				for (int n = 1; n <= _totalPaginas; n++) {
+					final size = _tamanos[n - 1];
+					if (_foliarDocumento) agregar('folio', n, size.width - 30, size.height - 20, 25, 16, {'texto': '${_totalPaginas - n + 1}', 'fuente': 8});
+					for (final pos in _vistosEnPagina(n)) {
+						agregar('rubrica', n, pos.dx * size.width, pos.dy * size.height, _ladoVb, _ladoVb, {'imagen': pngBytes});
+					}
+				}
+				final size = _tamanos[_paginaFirma - 1];
+				if (_posicionCorrelativo != null && _correlativoCtrl.text.isNotEmpty) {
+					final pos = _posicionCorrelativo!;
+					agregar('correlativo', _paginaFirma, pos.dx * size.width, pos.dy * size.height + (_altoCorrelativo - _fuenteCorrelativo) / 2, _anchoCorrelativo, _fuenteCorrelativo * 2, {'texto': _correlativoCtrl.text, 'fuente': _fuenteCorrelativo, 'negrita': true, 'centrado': true});
+				}
+				if (_posicionQr != null && _urlAnexos != null) {
+					final pos = _posicionQr!;
+					final x = pos.dx * size.width;
+					final y = pos.dy * size.height;
+					final boundaryQr = _qrKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+					if (boundaryQr == null) throw StateError('No se pudo capturar el QR.');
+					final qr = await boundaryQr.toImage(pixelRatio: 6);
+					final datos = await qr.toByteData(format: ui.ImageByteFormat.png);
+					qr.dispose();
+					agregar('qr', _paginaFirma, x + QrVisual.margen, y + QrVisual.alto - QrVisual.margen - QrVisual.ladoQr, QrVisual.ladoQr, QrVisual.ladoQr, {'imagen': datos!.buffer.asUint8List(), 'url': _urlAnexos});
+					final fuente = sf.PdfStandardFont(sf.PdfFontFamily.helvetica, QrVisual.fuenteUrl, style: sf.PdfFontStyle.bold);
+					final tam = math.min(QrVisual.fuenteUrl, QrVisual.fuenteUrl * QrVisual.anchoUrl / fuente.measureString(_urlAnexos!).width);
+					final top = y + QrVisual.alto - QrVisual.margen - QrVisual.margenInferiorUrl - tam * 2.5;
+					agregar('titulo', _paginaFirma, x + QrVisual.xUrl, top, QrVisual.anchoUrl, tam * 1.5, {'texto': QrVisual.titulo, 'fuente': tam});
+					agregar('url', _paginaFirma, x + QrVisual.xUrl, top + tam * 1.3, QrVisual.anchoUrl, tam * 1.5, {'texto': _urlAnexos, 'fuente': tam, 'negrita': true, 'url': _urlAnexos});
+				}
+				final word = await WordEdicionService.incorporar(_wordGuardado!, objetos, paginas: _totalPaginas);
+				if (!mounted) return;
+				await _entregarConfirmacion({'pdfBytes': _pdfBase, 'docxBytes': word, 'requiereFirma': false, 'anexosPendientes': List<File>.from(_anexosPendientes), 'sesionAnexos': _sesionAnexos, 'urlAnexos': _urlAnexos});
+				return;
+			}
 			Uint8List documentoParaFirmar = _documentoUnido;
+			if (_esWord && _foliarDocumento && _referenciales.isEmpty) {
+				final folios = <Map<String, dynamic>>[];
+				for (int n = 1; n <= _totalPaginas; n++) {
+					final size = _tamanos[n - 1];
+					folios.add({'tipo': 'folio', 'pagina': n, 'x': size.width - 30, 'y': size.height - 20, 'ancho': 25, 'alto': 16, 'texto': '${_totalPaginas - n + 1}', 'fuente': 8});
+				}
+				final word = await WordEdicionService.incorporar(_wordGuardado!, folios, paginas: _totalPaginas);
+				documentoParaFirmar = await ConversorService.instancia.convertirWordAPdf(docxBytes: word, nombreArchivo: 'documento.docx');
+				final prueba = sf.PdfDocument(inputBytes: documentoParaFirmar);
+				final coincide = prueba.pages.count == _totalPaginas;
+				prueba.dispose();
+				if (!coincide) throw StateError('La paginacion definitiva no coincide con la vista previa.');
+			}
 
 			if (!_documentoYaFirmado) {
 				if ((_foliarDocumento && !yaFirmado) || _posicionCorrelativo != null || _posicionQr != null) {
 					final docFoliar = sf.PdfDocument(inputBytes: documentoParaFirmar);
 					final int total = docFoliar.pages.count;
 
-					if (_foliarDocumento && !yaFirmado) {
+					if (_foliarDocumento && !yaFirmado && (!_esWord || _referenciales.isNotEmpty)) {
 						final fuenteFoliar = sf.PdfStandardFont(sf.PdfFontFamily.helvetica, 8);
 						final negroFoliar = sf.PdfSolidBrush(sf.PdfColor(0, 0, 0));
 						for (int i = 0; i < total; i++) {
@@ -890,7 +1055,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 											children: [
 												if (_documentoUnido.isNotEmpty)
 													PdfViewer.data(
-														key: ValueKey(_documentoUnido.length),
+														key: ValueKey((_revisionVista, _documentoUnido.length)),
 														_documentoUnido,
 														sourceName: widget.nombreArchivo,
 														controller: _pdfController,
@@ -1140,7 +1305,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 		
 												Positioned.fill(
 													child: DragTarget<Uint8List>(
-														onAcceptWithDetails: _alSoltar,
+														onAcceptWithDetails: (details) { if (!_bloqueoWord) _alSoltar(details); },
 														builder: (context, candidateData, rejectedData) {
 															return IgnorePointer(child: Container(color: candidateData.isNotEmpty ? context.primaryPurple.withValues(alpha: 0.05) : Colors.transparent));
 														},
@@ -1149,7 +1314,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 		
 												Positioned.fill(
 													child: DragTarget<_ArrastreCorrelativo>(
-														onAcceptWithDetails: _alSoltarCorrelativo,
+														onAcceptWithDetails: (details) { if (!_bloqueoWord) _alSoltarCorrelativo(details); },
 														builder: (context, candidateData, rejectedData) {
 															return IgnorePointer(child: Container(color: candidateData.isNotEmpty ? Colors.black.withValues(alpha: 0.05) : Colors.transparent));
 														},
@@ -1158,18 +1323,25 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 		
 												Positioned.fill(
 													child: DragTarget<_ArrastreQr>(
-														onAcceptWithDetails: _alSoltarQr,
+														onAcceptWithDetails: (details) { if (!_bloqueoWord) _alSoltarQr(details); },
 														builder: (context, candidateData, rejectedData) {
 															return IgnorePointer(child: Container(color: candidateData.isNotEmpty ? Colors.black.withValues(alpha: 0.05) : Colors.transparent));
 														},
 													),
 												),
 		
+												if (_bloqueoWord)
+													Positioned.fill(child: BloqueoWord(actualizando: _actualizandoWord, incierto: _estadoWord == 'incierto', ocupado: _abriendoWord || _cerrandoWord, onCerrar: _forzarCierreWord)),
 												Positioned(
 													top: 12,
 													right: 12,
 													child: Column(
 														children: [
+															Tooltip(
+																message: !_esWord ? 'Estás trabajando en PDF' : _wordDesactualizado ? 'Actualizando vista previa de Word; espera o revisa el conversor' : 'Editar documento en Microsoft Word',
+																child: Material(color: _esWord ? context.primaryPurple : context.surfaceGrey, borderRadius: BorderRadius.circular(context.radiusMd), child: IconButton(icon: const Icon(Icons.edit_note_rounded), color: Colors.white, onPressed: _esWord && !_procesando ? _editarWord : null)),
+															),
+															const SizedBox(height: 8),
 															BotonZoom(icono: Icons.add_rounded, tooltip: 'Acercar', onTap: () { if (_pdfController.isReady) _pdfController.zoomUp(); }),
 															const SizedBox(height: 8),
 															BotonZoom(icono: Icons.remove_rounded, tooltip: 'Alejar', onTap: () { if (_pdfController.isReady) _pdfController.zoomDown(); }),
@@ -1257,7 +1429,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 						child: Column(
 							children: [
 								Expanded(
-									child: SingleChildScrollView(
+									child: AbsorbPointer(absorbing: _bloqueoWord, child: SingleChildScrollView(
 										padding: const EdgeInsets.all(24),
 										child: Column(
 											crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1333,43 +1505,6 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 														onChanged: (val) { setState(() => _cargoSeleccionado = val); },
 													),
 												],
-												const Divider(height: 32),
-												if (_esModoVistoBueno) ...[
-													GestureDetector(
-														behavior: HitTestBehavior.opaque,
-														onTap: _procesando ? null : () => setState(() { _vbTodas = !_vbTodas; _reiniciarVb(); }),
-														child: Container(
-															padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-															decoration: BoxDecoration(color: context.surfaceGrey, borderRadius: BorderRadius.circular(context.radiusMd), border: Border.all(color: context.borderColor)),
-															child: Row(children: [
-																Icon(Icons.layers_outlined, size: 20, color: context.textDark),
-																const SizedBox(width: 8),
-																Expanded(child: Text('Visto bueno en todas las páginas', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: context.textDark))),
-																Switch(value: _vbTodas, activeColor: context.primaryPurple, onChanged: _procesando ? null : (val) => setState(() { _vbTodas = val; _reiniciarVb(); })),
-															]),
-														),
-													),
-													const SizedBox(height: 16),
-												],
-												GestureDetector(
-													behavior: HitTestBehavior.opaque,
-													onTap: () => setState(() => _foliarDocumento = !_foliarDocumento),
-													child: Container(
-														padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-														decoration: BoxDecoration(color: context.surfaceGrey, borderRadius: BorderRadius.circular(context.radiusMd), border: Border.all(color: context.borderColor)),
-														child: Row(
-															mainAxisAlignment: MainAxisAlignment.spaceBetween,
-															children: [
-																Row(children: [
-																	Icon(Icons.format_list_numbered_rounded, size: 20, color: context.textDark),
-																	const SizedBox(width: 8),
-																	Text('Foliar documento', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: context.textDark)),
-																]),
-																Switch(value: _foliarDocumento, activeColor: context.primaryPurple, onChanged: (val) => setState(() => _foliarDocumento = val)),
-															],
-														),
-													),
-												),
 												if (!_documentoYaFirmado) ...[
 													const SizedBox(height: 16),
 													Container(
@@ -1421,6 +1556,63 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 														),
 													),
 												],
+												const Divider(height: 32),
+												if (_esModoVistoBueno) ...[
+													GestureDetector(
+														behavior: HitTestBehavior.opaque,
+														onTap: _procesando ? null : () => setState(() { _vbTodas = !_vbTodas; _reiniciarVb(); }),
+														child: Container(
+															padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+															decoration: BoxDecoration(color: context.surfaceGrey, borderRadius: BorderRadius.circular(context.radiusMd), border: Border.all(color: context.borderColor)),
+															child: Row(children: [
+																Icon(Icons.layers_outlined, size: 20, color: context.textDark),
+																const SizedBox(width: 8),
+																Expanded(child: Text('Visto bueno en todas las páginas', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: context.textDark))),
+																Switch(value: _vbTodas, activeColor: context.primaryPurple, onChanged: _procesando ? null : (val) => setState(() { _vbTodas = val; _reiniciarVb(); })),
+															]),
+														),
+													),
+													const SizedBox(height: 16),
+												],
+												GestureDetector(
+													behavior: HitTestBehavior.opaque,
+													onTap: () => setState(() => _foliarDocumento = !_foliarDocumento),
+													child: Container(
+														padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+														decoration: BoxDecoration(color: context.surfaceGrey, borderRadius: BorderRadius.circular(context.radiusMd), border: Border.all(color: context.borderColor)),
+														child: Row(
+															mainAxisAlignment: MainAxisAlignment.spaceBetween,
+															children: [
+																Row(children: [
+																	Icon(Icons.format_list_numbered_rounded, size: 20, color: context.textDark),
+																	const SizedBox(width: 8),
+																	Text('Foliar documento', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: context.textDark)),
+																]),
+																Switch(value: _foliarDocumento, activeColor: context.primaryPurple, onChanged: (val) => setState(() => _foliarDocumento = val)),
+															],
+														),
+													),
+												),
+												if (_esModoVistoBueno) ...[
+													const SizedBox(height: 16),
+													Tooltip(
+														message: _esWord ? 'Guardar el visto bueno como PDF o mantener el Word' : 'El documento ya está en formato PDF',
+														child: GestureDetector(
+															behavior: HitTestBehavior.opaque,
+															onTap: !_esWord || _procesando ? null : () => setState(() => _convertirVbAPdf = !_convertirVbAPdf),
+															child: Container(
+																padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+																decoration: BoxDecoration(color: context.surfaceGrey, borderRadius: BorderRadius.circular(context.radiusMd), border: Border.all(color: context.borderColor)),
+																child: Row(children: [
+																	Icon(Icons.picture_as_pdf_outlined, size: 20, color: context.textDark),
+																	const SizedBox(width: 8),
+																	Expanded(child: Text('Convertir a PDF', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: context.textDark))),
+																	Switch(value: !_esWord || _convertirVbAPdf, activeColor: context.primaryPurple, onChanged: !_esWord || _procesando ? null : (val) => setState(() => _convertirVbAPdf = val)),
+																]),
+															),
+														),
+													),
+												],
 												if (_urlAnexos != null) ...[
 													const SizedBox(height: 16),
 													Container(
@@ -1459,6 +1651,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 											],
 										),
 									),
+									),
 								),
 								Container(
 									padding: const EdgeInsets.all(24),
@@ -1467,7 +1660,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 										mainAxisSize: MainAxisSize.min,
 										children: [
 											ElevatedButton(
-												onPressed: (_procesando || _cargandoAnexos || _reinicioPendiente || (_esModoVistoBueno ? !_hayVb : _posicionPorcentual == null) || (!_esModoVistoBueno && !_hardwareDisponible) || ((_sesionAnexos != null || _anexosPendientes.isNotEmpty) && _urlAnexos == null) || (_urlAnexos != null && _posicionQr == null)) ? null : _confirmar,
+												onPressed: (_tamanos.isEmpty || _procesando || _bloqueoWord || _wordDesactualizado || _actualizandoWord || _cargandoAnexos || _reinicioPendiente || (_esModoVistoBueno ? !_hayVb : _posicionPorcentual == null) || (!_esModoVistoBueno && !_hardwareDisponible) || ((_sesionAnexos != null || _anexosPendientes.isNotEmpty) && _urlAnexos == null) || (_urlAnexos != null && _posicionQr == null)) ? null : _confirmar,
 												style: ElevatedButton.styleFrom(backgroundColor: context.primaryPurple, foregroundColor: Colors.white, elevation: 0, minimumSize: const Size.fromHeight(56), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(context.radiusPill))),
 												child: _procesando
 														? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))

@@ -118,12 +118,13 @@ class _RenombrarDialog extends StatefulWidget {
 class _RenombrarDialogState extends State<_RenombrarDialog> {
 	late final TextEditingController _ctrl;
 	String? _error;
+	String get _extension => widget.nombreActual.toLowerCase().endsWith('.docx') ? '.docx' : '.pdf';
 
 	@override
 	void initState() {
 		super.initState();
-		final base = widget.nombreActual.toLowerCase().endsWith('.pdf')
-				? widget.nombreActual.substring(0, widget.nombreActual.length - 4)
+		final base = widget.nombreActual.toLowerCase().endsWith(_extension)
+				? widget.nombreActual.substring(0, widget.nombreActual.length - _extension.length)
 				: widget.nombreActual;
 		_ctrl = TextEditingController(text: base);
 		_ctrl.selection = TextSelection(baseOffset: 0, extentOffset: base.length);
@@ -137,11 +138,11 @@ class _RenombrarDialogState extends State<_RenombrarDialog> {
 
 	String? _validar(String valor) {
 		var t = valor.trim();
-		if (t.toLowerCase().endsWith('.pdf')) t = t.substring(0, t.length - 4).trim();
+		if (t.toLowerCase().endsWith(_extension)) t = t.substring(0, t.length - _extension.length).trim();
 		if (t.isEmpty) return 'Escribe un nombre';
 		if (RegExp(r'[\\/:*?"<>|]').hasMatch(t)) return 'No puede contener \\ / : * ? " < > |';
 		if (t.startsWith(ArchivosService.prefijoEliminado)) return 'No puede empezar con ${ArchivosService.prefijoEliminado}';
-		if (widget.existentes.contains('$t.pdf'.toLowerCase())) return 'Ya existe un archivo con ese nombre';
+		if (widget.existentes.contains('$t$_extension'.toLowerCase())) return 'Ya existe un archivo con ese nombre';
 		return null;
 	}
 
@@ -152,8 +153,8 @@ class _RenombrarDialogState extends State<_RenombrarDialog> {
 			return;
 		}
 		var t = _ctrl.text.trim();
-		if (t.toLowerCase().endsWith('.pdf')) t = t.substring(0, t.length - 4).trim();
-		Navigator.pop(context, '$t.pdf');
+		if (t.toLowerCase().endsWith(_extension)) t = t.substring(0, t.length - _extension.length).trim();
+		Navigator.pop(context, '$t$_extension');
 	}
 
 	@override
@@ -174,7 +175,7 @@ class _RenombrarDialogState extends State<_RenombrarDialog> {
 						onSubmitted: (_) => _guardar(),
 						decoration: InputDecoration(
 							hintText: 'Nuevo nombre',
-							suffixText: '.pdf',
+							suffixText: _extension,
 							errorText: _error,
 						),
 					),
