@@ -1,3 +1,4 @@
+import '../archivos/internal/notas_service.dart';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -10,6 +11,7 @@ import 'package:firmador_geresa/services/anexos_service.dart';
 enum _EstadoDialogoFirma { confirmarVb, pin, cargando, exito, error }
 
 class PopupFirma extends StatefulWidget {
+	final String? hashNotasOrigen;
 	final Uint8List pdfBytes;
 	final Uint8List? docxBytes;
 	final String nombreArchivo;
@@ -29,6 +31,7 @@ class PopupFirma extends StatefulWidget {
 	const PopupFirma({
 		super.key,
 		required this.pdfBytes,
+		this.hashNotasOrigen,
 		this.docxBytes,
 		required this.nombreArchivo,
 		this.rutaDestinoFinal, // <-- Solo el destino
@@ -59,6 +62,7 @@ class _PopupFirmaState extends State<PopupFirma> {
 	Uint8List? _pdfFirmado;
 	bool _guardadoCompletado = false;
 	bool _copiaGuardada = false;
+	String? _rutaCopiaNotas;
 	bool _guardandoComo = false;
 
 	@override
@@ -80,6 +84,10 @@ class _PopupFirmaState extends State<PopupFirma> {
 				if (!_copiaGuardada) {
 					await _guardarCopia(_pdfFirmado!);
 					_copiaGuardada = true;
+				}
+				final hash = widget.hashNotasOrigen;
+				if (hash != null && _rutaCopiaNotas != null) {
+					await NotasService.vincularVersion(hash, NotasService.hashBytes(_pdfFirmado!), _rutaCopiaNotas!, widget.esVistoBueno ? 'proyectado' : 'firmado');
 				}
 				await _transferirAnexos();
 				_guardadoCompletado = true;
@@ -116,6 +124,7 @@ class _PopupFirmaState extends State<PopupFirma> {
 			throw StateError('No hay destino local para el PDF principal.');
 		}
 		final destino = File('$carpetaDestino${Platform.pathSeparator}$nombreBackup');
+		_rutaCopiaNotas = destino.path;
 		try {
 			if (widget.sesionAnexos != null) {
 				if (await destino.exists()) {
@@ -206,6 +215,7 @@ class _PopupFirmaState extends State<PopupFirma> {
 			final rutaFinal = '$directorio${Platform.pathSeparator}$nombreFinal';
 
 			await File(rutaFinal).writeAsBytes(_pdfFirmado!);
+			if (widget.hashNotasOrigen != null) await NotasService.vincularVersion(widget.hashNotasOrigen!, NotasService.hashBytes(_pdfFirmado!), rutaFinal, 'no_registrado');
 			if (mounted) Navigator.of(context).pop(true);
 		} catch (e) {
 			if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('No se pudo guardar: $e')));
@@ -255,98 +265,26 @@ class _PopupFirmaState extends State<PopupFirma> {
 		return Dialog(
 			backgroundColor: context.surfaceWhite,
 			surfaceTintColor: Colors.transparent,
-			shape: RoundedRectangleBorder(
-				borderRadius: BorderRadius.circular(context.radiusLg),
-			),
-			child: Container(
-				width: 400,
-				padding: const EdgeInsets.all(32),
-				child: Column(
-					mainAxisSize: MainAxisSize.min,
-					children: [
-						Container(
-							padding: const EdgeInsets.all(16),
-							decoration: BoxDecoration(
-								color: context.primaryPurple.withValues(alpha: 0.1),
-								shape: BoxShape.circle,
-							),
-							child: Icon(
-								Icons.check_circle_outline_rounded,
-								size: 32,
-								color: context.primaryPurple,
-							),
-						),
-						const SizedBox(height: 24),
-						Text(
-							'Confirmar visto bueno',
-							textAlign: TextAlign.center,
-							style: TextStyle(
-								fontSize: 20,
-								fontWeight: FontWeight.w700,
-								color: context.textDark,
-							),
-						),
-						const SizedBox(height: 8),
-						Text(
-							'¿Deseas confirmar el visto bueno del documento?',
-							textAlign: TextAlign.center,
-							style: TextStyle(
-								fontSize: 14,
-								color: context.textGrey,
-							),
-						),
-						const SizedBox(height: 32),
-						Row(
-							children: [
-								Expanded(
-									child: OutlinedButton(
-										onPressed: () => Navigator.of(context).pop(false),
-										style: OutlinedButton.styleFrom(
-											backgroundColor: context.surfaceGrey,
-											foregroundColor: context.textDark,
-											side: BorderSide.none,
-											padding: const EdgeInsets.symmetric(vertical: 16),
-											shape: RoundedRectangleBorder(
-												borderRadius: BorderRadius.circular(context.radiusPill),
-											),
-										),
-										child: const Text('Cancelar'),
-									),
-								),
-								const SizedBox(width: 16),
-								Expanded(
-									child: ElevatedButton(
-										onPressed: () {
-											if (_estado != _EstadoDialogoFirma.confirmarVb) return;
-
-											setState(() {
-												_pdfFirmado = widget.docxBytes ?? widget.pdfBytes;
-												_estado = _EstadoDialogoFirma.cargando;
-											});
-
-											_finalizarGuardado();
-										},
-										style: ElevatedButton.styleFrom(
-											backgroundColor: context.primaryPurple,
-											foregroundColor: Colors.white,
-											elevation: 0,
-											padding: const EdgeInsets.symmetric(vertical: 16),
-											shape: RoundedRectangleBorder(
-												borderRadius: BorderRadius.circular(context.radiusPill),
-											),
-										),
-										child: const Text('Confirmar visto bueno'),
-									),
-								),
-							],
-						),
-					],
-				),
-			),
+			shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(context.radiusLg)),
+			child: Container(width: 400, padding: const EdgeInsets.all(32), child: Column(mainAxisSize: MainAxisSize.min, children: [
+				CircleAvatar(radius: 32, backgroundColor: context.primaryPurple, child: const Icon(Icons.check_rounded, color: Colors.white, size: 32)),
+				const SizedBox(height: 20),
+				Text('Confirmar visto bueno', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600, color: context.textDark)),
+				const SizedBox(height: 12),
+				Text('¿Deseas confirmar el visto bueno del documento?', textAlign: TextAlign.center, style: TextStyle(fontSize: 14, color: context.textGrey)),
+				const SizedBox(height: 24),
+				Row(children: [
+					Expanded(child: ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: context.surfaceGrey, foregroundColor: context.textDark, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(context.radiusPill))), onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancelar'))),
+					const SizedBox(width: 12),
+					Expanded(child: ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: context.primaryPurple, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(context.radiusPill))), onPressed: () {
+						if (_estado != _EstadoDialogoFirma.confirmarVb) return;
+						setState(() { _pdfFirmado = widget.docxBytes ?? widget.pdfBytes; _estado = _EstadoDialogoFirma.cargando; });
+						_finalizarGuardado();
+					}, child: const Text('Confirmar visto bueno', textAlign: TextAlign.center))),
+				]),
+			])),
 		);
 	}
-
-
 
 	Widget _buildPin(BuildContext context) {
 		return Container(

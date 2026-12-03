@@ -1,3 +1,4 @@
+import 'notas_service.dart';
 import 'dart:io';
 import 'dart:convert'; // <-- NUEVO
 import 'package:path/path.dart' as p; // <-- NUEVO
@@ -26,16 +27,17 @@ class ArchivosService {
 		return {};
 	}
 
-	Future<ArchivoPdf> _crearArchivoPdf(File archivo, Map<String, dynamic> notas, {bool esCompartido = false}) async {
+	Future<ArchivoPdf> _crearArchivoPdf(File archivo, Map<String, dynamic> notas, Map<String,bool>? hashes, {bool esCompartido = false}) async {
 		final nombre = p.basename(archivo.path);
 		final stat = await archivo.stat();
 		final listaNotas = notas[nombre];
+		final hash = hashes == null ? null : await NotasService.hashArchivo(archivo.path);
 		return ArchivoPdf(
 			ruta: archivo.path,
 			nombre: nombre,
 			fecha: stat.modified,
 			tamano: stat.size,
-			tieneNotas: listaNotas is List && listaNotas.any((nota) => nota is Map && nota['oculta'] != true),
+			tieneNotas: (hash == null ? null : hashes![hash]) ?? (listaNotas is List && listaNotas.any((nota) => nota is Map && nota['oculta'] != true)),
 			esCompartido: esCompartido,
 		);
 	}
@@ -46,13 +48,15 @@ class ArchivosService {
 			throw FileSystemException('La carpeta no existe', rutaCarpeta);
 		}
 
+		Map<String,bool>? hashes;
+		try { hashes = await NotasService.hashesConNotas(); } catch (e) { debugPrint('Notas centrales no disponibles: $e'); }
 		final notasRaiz = await _leerNotas(rutaCarpeta);
 		final resultado = <ArchivoPdf>[];
 		await for (final entidad in dir.list(followLinks: false)) {
 			final nombre = p.basename(entidad.path);
 			if (nombre.startsWith(prefijoEliminado) || nombre.startsWith(prefijoFirmado)) continue;
 			if (entidad is File && (nombre.toLowerCase().endsWith('.pdf') || (incluirWord && nombre.toLowerCase().endsWith('.docx') && !nombre.startsWith(r'~$')))) {
-				resultado.add(await _crearArchivoPdf(entidad, notasRaiz));
+				resultado.add(await _crearArchivoPdf(entidad, notasRaiz, hashes));
 			} else if (entidad is Directory && nombre.startsWith('@') && nombre.length > 1) {
 				// Solo buscar el documento principal, nunca listar los referenciales.
 				final esperado = '${nombre.substring(1)}.pdf';
@@ -66,7 +70,7 @@ class ArchivosService {
 					// Si hay ambigüedad, no elegir un referencial por error.
 					if (candidatos.length != 1) continue;
 					final notas = await _leerNotas(entidad.path);
-					resultado.add(await _crearArchivoPdf(candidatos.single, notas, esCompartido: true));
+					resultado.add(await _crearArchivoPdf(candidatos.single, notas, hashes, esCompartido: true));
 				} catch (e) {
 					debugPrint('Error leyendo carpeta compartida ${entidad.path}: $e');
 				}

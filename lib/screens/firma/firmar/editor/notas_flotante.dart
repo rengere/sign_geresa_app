@@ -19,12 +19,14 @@ class NotasFlotante extends StatelessWidget {
 			child: Padding(padding: const EdgeInsets.all(16), child: Column(children: [
 				Row(children: [Icon(Icons.sticky_note_2_outlined, color: context.primaryPurple), const SizedBox(width: 8), const Expanded(child: Text('Notas del documento', style: TextStyle(fontWeight: FontWeight.bold))), IconButton(tooltip: 'Cerrar notas', onPressed: onCerrar, icon: const Icon(Icons.close))]),
 				const Divider(),
-				TextField(controller: controller, enabled: habilitado, maxLines: 2, decoration: const InputDecoration(hintText: 'Escribe tu nota aquí...', border: OutlineInputBorder())),
-				const SizedBox(height: 8),
+				Container(decoration: BoxDecoration(border: Border.all(color: Colors.grey.shade300), borderRadius: BorderRadius.circular(context.radiusMd)), child: Column(children: [
 				ValueListenableBuilder<TextEditingValue>(valueListenable: controller, builder: (context, value, _) {
 					final activo = habilitado && puedeArrastrar && value.text.trim().isNotEmpty;
 					return Draggable<Nota>(data: Nota(id: '', texto: value.text.trim(), pagina: 1, x: 0, y: 0), maxSimultaneousDrags: activo ? 1 : 0, dragAnchorStrategy: (_, __, ___) => const Offset(16, 16), feedback: Material(color: Colors.transparent, child: CircleAvatar(radius: 16, backgroundColor: context.primaryPurple, child: const Icon(Icons.question_mark, color: Colors.white))), child: Opacity(opacity: activo ? 1 : 0.45, child: Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: context.surfaceGrey, borderRadius: BorderRadius.circular(context.radiusMd)), child: const Row(mainAxisAlignment: MainAxisAlignment.center, children: [Icon(Icons.drag_indicator), SizedBox(width: 4), Text('Arrastra la nota al documento')]))));
 				}),
+				const Divider(height: 1),
+				Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: TextField(controller: controller, enabled: habilitado, maxLines: 2, decoration: const InputDecoration(hintText: 'Escribe tu nota aquí...', border: InputBorder.none))),
+				])),
 				const SizedBox(height: 12),
 				Expanded(child: cargando ? const Center(child: CircularProgressIndicator()) : notas.isEmpty ? const Center(child: Text('No hay notas')) : ListView.builder(itemCount: notas.length, itemBuilder: (context, index) {
 					final nota = notas[index];

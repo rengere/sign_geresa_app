@@ -79,6 +79,7 @@ class EditorFirmaModal extends StatefulWidget {
 enum _PanelLateral { ninguno, referenciales, anexos }
 
 class _EditorFirmaModalState extends State<EditorFirmaModal> {
+	String? _hashNotas;
 	bool _mostrarNotas = false;
 	bool _guardandoNota = false;
 	bool _cargandoNotas = true;
@@ -87,17 +88,29 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 
 	Future<void> _cargarNotas() async {
 		final ruta = widget.rutaArchivoOriginal;
-		final notas = ruta == null ? <Nota>[] : await NotasService.cargarNotas(ruta);
-		if (mounted) setState(() { _notas = notas; _cargandoNotas = false; });
+		if (ruta == null) { if (mounted) setState(() => _cargandoNotas = false); return; }
+		try {
+			final hash = _hashNotas ?? NotasService.hashBytes(_wordGuardado ?? widget.wordOriginalBytes ?? widget.pdfBytes);
+			final notas = await NotasService.cargarNotas(ruta, hash: hash);
+			if (mounted) setState(() { _hashNotas = hash; _notas = notas; _cargandoNotas = false; });
+		} catch (e) {
+			if (mounted) {
+				setState(() => _cargandoNotas = false);
+				ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('No se pudieron cargar notas: $e')));
+			}
+		}
 	}
 
 	Future<void> _guardarNotas(List<Nota> notas, {bool limpiar = false}) async {
 		final ruta = widget.rutaArchivoOriginal;
-		if (ruta == null || _guardandoNota || _cargandoNotas) return;
+		final hash = _hashNotas;
+		if (ruta == null || hash == null || _guardandoNota || _cargandoNotas) return;
 		setState(() => _guardandoNota = true);
 		try {
-			await NotasService.guardarNotas(ruta, notas);
-			if (mounted) setState(() { _notas = notas; if (limpiar) _notaCtrl.clear(); });
+			final anteriores = _notas.map((n) => n.id).toSet();
+			await NotasService.aplicarCambios(ruta, hash, agregar: notas.where((n) => !anteriores.contains(n.id)).toList(), eliminar: anteriores.difference(notas.map((n) => n.id).toSet()));
+			final actualizadas = await NotasService.cargarNotas(ruta, hash: hash);
+			if (mounted) setState(() { _notas = actualizadas; if (limpiar) _notaCtrl.clear(); });
 		} catch (e) {
 			if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error al guardar notas: $e')));
 		} finally {
@@ -115,13 +128,13 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 		for (int i = 0; i < layouts.length; i++) {
 			final rect = layouts[i];
 			if (!rect.contains(doc)) continue;
-			_guardarNotas([..._notas, Nota(id: DateTime.now().microsecondsSinceEpoch.toString(), texto: details.data.texto, pagina: i + 1, x: (doc.dx - rect.left) / rect.width, y: (doc.dy - rect.top) / rect.height)], limpiar: true);
+			_guardarNotas([..._notas, Nota(id: NotasService.nuevoId(), texto: details.data.texto, pagina: i + 1, x: (doc.dx - rect.left) / rect.width, y: (doc.dy - rect.top) / rect.height)], limpiar: true);
 			break;
 		}
 	}
 
 	void _ocultarNota(Nota nota) {
-		_guardarNotas(_notas.map((n) => n.id == nota.id ? Nota(id: n.id, texto: n.texto, pagina: n.pagina, x: n.x, y: n.y, oculta: true) : n).toList());
+		_guardarNotas(_notas.where((n) => n.id != nota.id).toList());
 	}
 
 	_PanelLateral _panelLateral = _PanelLateral.ninguno;
@@ -237,6 +250,16 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 			final pdf = await ConversorService.instancia.convertirWordAPdf(docxBytes: bytes, nombreArchivo: archivo.path);
 			if (!mounted || !listEquals(bytes, await archivo.readAsBytes())) return;
 			if (!mounted) return;
+			final hashAnterior = _hashNotas;
+			final hashNuevo = NotasService.hashBytes(bytes);
+			if (hashAnterior != null && hashAnterior != hashNuevo) {
+				try {
+					await NotasService.vincularVersion(hashAnterior, hashNuevo, archivo.path, 'no_registrado');
+					_hashNotas = hashNuevo;
+				} catch (e) {
+					if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('No se pudo vincular la nueva versión de las notas: $e')));
+				}
+			}
 			final doc = sf.PdfDocument(inputBytes: pdf);
 			final total = doc.pages.count;
 			doc.dispose();
@@ -809,6 +832,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 	}
 
 	Future<void> _entregarConfirmacion(Map<String, dynamic> datos) async {
+		datos['hashNotasOrigen'] = _hashNotas ?? NotasService.hashBytes(widget.wordOriginalBytes ?? widget.pdfBytes);
 		final confirmar = widget.alConfirmar;
 		if (confirmar == null) {
 			Navigator.of(context).pop(datos);
@@ -819,7 +843,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 	}
 
 	Future<void> _confirmar() async {
-		if (_procesando || _bloqueoWord || _actualizandoWord || _wordDesactualizado || _tamanos.isEmpty) return;
+		if (_procesando || _guardandoNota || _bloqueoWord || _actualizandoWord || _wordDesactualizado || _tamanos.isEmpty) return;
 		if (_esWord && await WordEdicionService.estado(widget.rutaArchivoOriginal!) != 'cerrado') {
 			if (mounted) setState(() => _estadoWord = 'incierto');
 			return;
@@ -1425,11 +1449,11 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 													right: 12,
 													child: Column(
 														children: [
-															BotonZoom(icono: Icons.sticky_note_2_outlined, tooltip: 'Notas', onTap: () => setState(() => _mostrarNotas = !_mostrarNotas)),
+															BotonAbrirExterno(esWord: _esWord, ruta: widget.rutaArchivoOriginal, habilitado: !_procesando, editarWord: _editarWord),
 															const SizedBox(height: 8),
 															BotonImprimir(bytes: _documentoUnido, habilitado: !_procesando && !_bloqueoWord),
 															const SizedBox(height: 8),
-															BotonAbrirExterno(esWord: _esWord, ruta: widget.rutaArchivoOriginal, habilitado: !_procesando, editarWord: _editarWord),
+															BotonZoom(icono: Icons.sticky_note_2_outlined, tooltip: 'Notas', onTap: () { setState(() => _mostrarNotas = !_mostrarNotas); if (_mostrarNotas && !_guardandoNota) _cargarNotas(); }),
 															const SizedBox(height: 8),
 															BotonZoom(icono: Icons.add_rounded, tooltip: 'Acercar', onTap: () { if (_pdfController.isReady) _pdfController.zoomUp(); }),
 															const SizedBox(height: 8),
@@ -1772,7 +1796,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 					),
 					if (_mostrarNotas) Positioned(top: 12, left: 8, right: 8, bottom: 12, child: NotasFlotante(
 						notas: _notas.where((n) => !n.oculta).toList(), controller: _notaCtrl,
-						habilitado: widget.rutaArchivoOriginal != null && !_guardandoNota && !_cargandoNotas && !_procesando,
+						habilitado: widget.rutaArchivoOriginal != null && _hashNotas != null && !_guardandoNota && !_cargandoNotas && !_procesando,
 						puedeArrastrar: !_bloqueoWord, cargando: _cargandoNotas,
 						onCerrar: () => setState(() => _mostrarNotas = false), onEliminar: _ocultarNota, onIrPagina: _irAPagina,
 					)),

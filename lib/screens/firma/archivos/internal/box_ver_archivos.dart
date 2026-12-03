@@ -412,6 +412,7 @@ class _BoxVerArchivosState extends State<BoxVerArchivos> {
 				context: contextoEditor,
 				barrierDismissible: false,
 				builder: (_) => PopupFirma(
+					hashNotasOrigen: resultadoEditor['hashNotasOrigen'] as String?,
 					pdfBytes: pdfProcesado,
 					nombreArchivo: archivo.esWord ? '${archivo.nombreSinExtension}.pdf' : archivo.nombre,
 					docxBytes: resultadoEditor['docxBytes'] as Uint8List?,

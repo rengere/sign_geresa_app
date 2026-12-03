@@ -213,45 +213,30 @@ class _VisorPdfNotasDialogState extends State<VisorPdfNotasDialog> {
 	}
 
 	Future<void> _cargarNotas() async {
-		final notas = await NotasService.cargarNotas(widget.archivo.ruta);
-		if (mounted) {
-			setState(() {
-				_notas = notas.where((n) => !n.oculta).toList();
-				_cargando = false;
-			});
+		try {
+			final notas = await NotasService.cargarNotas(widget.archivo.ruta);
+			if (mounted) setState(() { _notas = notas; _cargando = false; });
+		} catch (e) {
+			if (mounted) { setState(() => _cargando = false); ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error al cargar notas: $e'))); }
 		}
 	}
 
 	Future<void> _guardarNota(Nota nuevaNota) async {
 		if (nuevaNota.texto.trim().isEmpty) return;
-		
-		setState(() {
-			_notas.add(nuevaNota);
-		});
-		
-		await NotasService.guardarNotas(widget.archivo.ruta, _notas);
-		
-		setState(() {
-			_notaCtrl.clear();
-		});
+		try {
+			final ruta = widget.archivo.ruta;
+			await NotasService.aplicarCambios(ruta, await NotasService.hashArchivo(ruta), agregar: [Nota(id: NotasService.nuevoId(), texto: nuevaNota.texto, pagina: nuevaNota.pagina, x: nuevaNota.x, y: nuevaNota.y)], eliminar: {});
+			await _cargarNotas();
+			if (mounted) _notaCtrl.clear();
+		} catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error al guardar nota: $e'))); }
 	}
 
 	Future<void> _ocultarNota(Nota nota) async {
-		final index = _notas.indexWhere((n) => n.id == nota.id);
-		if (index != -1) {
-			setState(() {
-				_notas[index] = Nota(
-					id: nota.id,
-					texto: nota.texto,
-					pagina: nota.pagina,
-					x: nota.x,
-					y: nota.y,
-					oculta: true,
-				);
-			});
-			await NotasService.guardarNotas(widget.archivo.ruta, _notas);
-			_cargarNotas();
-		}
+		try {
+			final ruta = widget.archivo.ruta;
+			await NotasService.aplicarCambios(ruta, await NotasService.hashArchivo(ruta), agregar: [], eliminar: {nota.id});
+			await _cargarNotas();
+		} catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error al eliminar nota: $e'))); }
 	}
 
 	void _alSoltarNota(DragTargetDetails<Nota> details) {

@@ -151,6 +151,7 @@ class _SignScreenState extends State<SignScreen> {
 				context: context,
 				barrierDismissible: false,
 				builder: (_) => PopupFirma(
+					hashNotasOrigen: resultadoEditor['hashNotasOrigen'] as String?,
 					pdfBytes: pdfProcesado,
 					docxBytes: resultadoEditor['docxBytes'] as Uint8List?,
 					nombreArchivo: nombreFinal,
