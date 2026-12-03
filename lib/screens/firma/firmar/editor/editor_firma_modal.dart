@@ -1,3 +1,7 @@
+import 'notas_flotante.dart';
+import 'boton_imprimir.dart';
+import 'boton_abrir_externo.dart';
+import '../../archivos/internal/notas_service.dart';
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:firmador_geresa/services/word_edicion_service.dart';
@@ -75,6 +79,51 @@ class EditorFirmaModal extends StatefulWidget {
 enum _PanelLateral { ninguno, referenciales, anexos }
 
 class _EditorFirmaModalState extends State<EditorFirmaModal> {
+	bool _mostrarNotas = false;
+	bool _guardandoNota = false;
+	bool _cargandoNotas = true;
+	List<Nota> _notas = [];
+	final TextEditingController _notaCtrl = TextEditingController();
+
+	Future<void> _cargarNotas() async {
+		final ruta = widget.rutaArchivoOriginal;
+		final notas = ruta == null ? <Nota>[] : await NotasService.cargarNotas(ruta);
+		if (mounted) setState(() { _notas = notas; _cargandoNotas = false; });
+	}
+
+	Future<void> _guardarNotas(List<Nota> notas, {bool limpiar = false}) async {
+		final ruta = widget.rutaArchivoOriginal;
+		if (ruta == null || _guardandoNota || _cargandoNotas) return;
+		setState(() => _guardandoNota = true);
+		try {
+			await NotasService.guardarNotas(ruta, notas);
+			if (mounted) setState(() { _notas = notas; if (limpiar) _notaCtrl.clear(); });
+		} catch (e) {
+			if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error al guardar notas: $e')));
+		} finally {
+			if (mounted) setState(() => _guardandoNota = false);
+		}
+	}
+
+	void _alSoltarNota(DragTargetDetails<Nota> details) {
+		if (_bloqueoWord || _procesando || !_pdfController.isReady || _guardandoNota) return;
+		final box = _stackKey.currentContext?.findRenderObject() as RenderBox?;
+		if (box == null) return;
+		final local = box.globalToLocal(details.offset + const Offset(16, 16));
+		final doc = MatrixUtils.transformPoint(Matrix4.inverted(_pdfController.value), local);
+		final layouts = _pdfController.layout.pageLayouts;
+		for (int i = 0; i < layouts.length; i++) {
+			final rect = layouts[i];
+			if (!rect.contains(doc)) continue;
+			_guardarNotas([..._notas, Nota(id: DateTime.now().microsecondsSinceEpoch.toString(), texto: details.data.texto, pagina: i + 1, x: (doc.dx - rect.left) / rect.width, y: (doc.dy - rect.top) / rect.height)], limpiar: true);
+			break;
+		}
+	}
+
+	void _ocultarNota(Nota nota) {
+		_guardarNotas(_notas.map((n) => n.id == nota.id ? Nota(id: n.id, texto: n.texto, pagina: n.pagina, x: n.x, y: n.y, oculta: true) : n).toList());
+	}
+
 	_PanelLateral _panelLateral = _PanelLateral.ninguno;
 	File? _anexoSeleccionado;
 	final List<File> _anexosPendientes = [];
@@ -222,8 +271,20 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 	double _fuenteCorrelativo = 12.0;
 	Offset? _posicionCorrelativo;
 
-	static const double _anchoFirma = ConfigSelloFirma.anchoFirma;
-	static const double _altoFirma = ConfigSelloFirma.altoFirma;
+	Size _medidasFirma([int? pagina]) {
+		final natural = SelloFirmaVisual.medirFirma(SelloFirmaVisual.lineasFirma(
+			nombre: _hardwareDisponible ? _nombreFirmante : ConfigSelloFirma.placeholderNombre,
+			dni: _hardwareDisponible ? _dniFirmante : ConfigSelloFirma.placeholderDni,
+			cargo: _cargoSeleccionado ?? '', motivo: _motivoSeleccionado, folios: _totalPaginas,
+		), _lado);
+		final indice = (pagina ?? _paginaFirma) - 1;
+		if (indice < 0 || indice >= _tamanos.length) return natural;
+		final s = _tamanos[indice];
+		final factor = math.min(1.0, math.min(s.width / natural.width, s.height / natural.height));
+		return Size(natural.width * factor, natural.height * factor);
+	}
+	double get _anchoFirma => _medidasFirma().width;
+	double get _altoFirma => _medidasFirma().height;
 	static const double _lado = ConfigSelloFirma.ladoImagen;
 	static const double _anchoCorrelativo = ConfigSelloFirma.anchoCorrelativo;
 	static const double _altoCorrelativo = ConfigSelloFirma.altoCorrelativo;
@@ -252,6 +313,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 	@override
 	void initState() {
 		super.initState();
+		_cargarNotas();
 		_cargarConfiguracionFirma();
 		_pdfBase = widget.pdfBytes;
 		_documentoUnido = _pdfBase;
@@ -263,6 +325,15 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 		_nombreFirmante = widget.nombreFirmante;
 		_dniFirmante = widget.dniFirmante;
 		_hardwareDisponible = _nombreFirmante.isNotEmpty && _dniFirmante.isNotEmpty;
+		// Selección inicial: reutilizar la lectura del DNIe realizada antes de abrir el editor.
+		// El polling posterior solo actualiza el hardware, nunca el modo elegido.
+		if (!_hardwareDisponible) {
+			_esModoVistoBueno = true;
+			final motivoVbActivo = JsonStorage.getString('vb_motivo_activo');
+			_motivoSeleccionado = motivoVbActivo != null && _motivosVbDisponibles.contains(motivoVbActivo)
+				? motivoVbActivo
+				: (_motivosVbDisponibles.isNotEmpty ? _motivosVbDisponibles.first : 'Visto bueno');
+		}
 		_detector.onCambioHardware = _alCambiarHardware;
 		_detector.iniciar();
 		_verificarSiFirmado();
@@ -272,6 +343,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 	void dispose() {
 		_vigilarWord?.cancel();
 		_detector.detener();
+		_notaCtrl.dispose();
 		_paginaCtrl.dispose();
 		_correlativoCtrl.dispose();
 		super.dispose();
@@ -583,10 +655,10 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 	Offset _limitar(Offset p, int pagina) {
 		if (_tamanos.isEmpty) return p;
 		final s = _tamanos[pagina - 1];
-		final double anchoActual = _esModoVistoBueno ? 56.0 : _anchoFirma;
-		final double altoActual = _esModoVistoBueno ? 56.0 : _altoFirma;
-		final double maxX = (1 - (anchoActual / s.width)) + (10 / s.width);
-		final double maxY = (1 - (altoActual / s.height)) + (10 / s.height);
+		final double anchoActual = _esModoVistoBueno ? 56.0 : _medidasFirma(pagina).width;
+		final double altoActual = _esModoVistoBueno ? 56.0 : _medidasFirma(pagina).height;
+		final double maxX = (1 - (anchoActual / s.width)) + (_esModoVistoBueno ? 10 / s.width : 0);
+		final double maxY = (1 - (altoActual / s.height)) + (_esModoVistoBueno ? 10 / s.height : 0);
 		return Offset(p.dx.clamp(0.0, maxX.clamp(0.0, 1.0)), p.dy.clamp(0.0, maxY.clamp(0.0, 1.0)));
 	}
 
@@ -644,7 +716,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 		if (!_pdfController.isReady || _tamanos.isEmpty) return;
 		final box = _stackKey.currentContext?.findRenderObject() as RenderBox?;
 		if (box == null) return;
-		final centroGlobal = details.offset + (_esModoVistoBueno ? const Offset(_ladoVb / 2, _ladoVb / 2) : const Offset(_anchoFirma / 2, _altoFirma / 2));
+		final centroGlobal = details.offset + (_esModoVistoBueno ? const Offset(_ladoVb / 2, _ladoVb / 2) : Offset(_anchoFirma / 2, _altoFirma / 2));
 		final local = box.globalToLocal(centroGlobal);
 		final inversa = Matrix4.inverted(_pdfController.value);
 		final doc = MatrixUtils.transformPoint(inversa, local);
@@ -933,8 +1005,8 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 				final pageSize = _tamanos[_paginaFirma - 1];
 				double xPuntos = pos.dx * pageSize.width;
 				double yPuntos = pos.dy * pageSize.height;
-				xPuntos = xPuntos.clamp(0.0, pageSize.width - _anchoFirma);
-				yPuntos = yPuntos.clamp(0.0, pageSize.height - _altoFirma);
+				xPuntos = xPuntos.clamp(0.0, math.max(0.0, pageSize.width - _anchoFirma));
+				yPuntos = yPuntos.clamp(0.0, math.max(0.0, pageSize.height - _altoFirma));
 				if (!mounted) return;
 				await _entregarConfirmacion({
 					'pdfBytes': documentoParaFirmar,
@@ -1106,39 +1178,47 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 																	final escala = pageRect.width / page.width;
 																	overlays.add(
 																		Positioned(
-																			left: _posicionPorcentual!.dx * pageRect.width,
-																			top: _posicionPorcentual!.dy * pageRect.height,
+																			left: _limitar(_posicionPorcentual!, _paginaFirma).dx * pageRect.width,
+																			top: _limitar(_posicionPorcentual!, _paginaFirma).dy * pageRect.height,
 																			width: _anchoFirma * escala,
 																			height: _altoFirma * escala,
-																			child: GestureDetector(
-																				onPanUpdate: (details) {
-																					setState(() {
-																						final nuevo = Offset(_posicionPorcentual!.dx + details.delta.dx / pageRect.width, _posicionPorcentual!.dy + details.delta.dy / pageRect.height);
-																						_posicionPorcentual = _limitar(nuevo, _paginaFirma);
-																					});
-																				},
-																				child: MouseRegion(
-																					cursor: SystemMouseCursors.grab,
-																					child: FittedBox(
-																						fit: BoxFit.fill,
-																						child: SelloFirmaVisual(
-																							esModoVistoBueno: _esModoVistoBueno,
-																							hardwareDisponible: _hardwareDisponible,
-																							nombreFirmante: _nombreFirmante,
-																							dniFirmante: _dniFirmante,
-																							cargoSeleccionado: _cargoSeleccionado ?? '',
-																							motivoSeleccionado: _motivoSeleccionado,
-																							direccionOficina: _direccionOficina,
-																							totalPaginas: _totalPaginas,
-																							imagenFirmaBytes: widget.imagenFirmaBytes,
-																							imagenVistoBuenoBytes: widget.imagenVistoBuenoBytes,
-																							anchoFirma: _anchoFirma,
-																							altoFirma: _altoFirma,
-																							ladoImagen: _lado,
+																			child: Stack(children: [
+																				Positioned.fill(child: GestureDetector(
+																					onPanUpdate: _procesando || _bloqueoWord ? null : (details) {
+																						setState(() {
+																							final nuevo = Offset(_posicionPorcentual!.dx + details.delta.dx / pageRect.width, _posicionPorcentual!.dy + details.delta.dy / pageRect.height);
+																							_posicionPorcentual = _limitar(nuevo, _paginaFirma);
+																						});
+																					},
+																					child: MouseRegion(
+																						cursor: SystemMouseCursors.grab,
+																						child: FittedBox(
+																							fit: BoxFit.fill,
+																							child: SelloFirmaVisual(
+																								esModoVistoBueno: _esModoVistoBueno,
+																								hardwareDisponible: _hardwareDisponible,
+																								nombreFirmante: _nombreFirmante,
+																								dniFirmante: _dniFirmante,
+																								cargoSeleccionado: _cargoSeleccionado ?? '',
+																								motivoSeleccionado: _motivoSeleccionado,
+																								direccionOficina: _direccionOficina,
+																								totalPaginas: _totalPaginas,
+																								imagenFirmaBytes: widget.imagenFirmaBytes,
+																								imagenVistoBuenoBytes: widget.imagenVistoBuenoBytes,
+																								anchoFirma: _anchoFirma,
+																								altoFirma: _altoFirma,
+																								ladoImagen: _lado,
+																							),
 																						),
 																					),
-																				),
-																			),
+																				)),
+																				Positioned(top: 0, left: math.max(0.0, _anchoFirma * escala * _lado / ConfigSelloFirma.anchoFirma - 14), child: GestureDetector(
+																					onTap: _procesando || _bloqueoWord ? null : () => setState(() {
+																						_posicionPorcentual = null;
+																					}),
+																					child: const MouseRegion(cursor: SystemMouseCursors.click, child: Icon(Icons.cancel, color: Colors.red, size: 14)),
+																				)),
+																			]),
 																		),
 																	);
 																}
@@ -1202,7 +1282,10 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 																	);
 																}
 		
-																return overlays;
+																for (final nota in _notas.where((n) => !n.oculta && n.pagina == page.pageNumber)) {
+															overlays.add(Positioned(left: nota.x * pageRect.width, top: nota.y * pageRect.height, child: Tooltip(message: nota.texto, child: CircleAvatar(radius: 10, backgroundColor: context.primaryPurple, child: const Icon(Icons.question_mark, size: 14, color: Colors.white)))));
+														}
+														return overlays;
 															},
 														),
 													),
@@ -1330,6 +1413,11 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 													),
 												),
 		
+												Positioned.fill(child: DragTarget<Nota>(
+													onWillAcceptWithDetails: (_) => !_bloqueoWord && !_procesando && !_guardandoNota,
+													onAcceptWithDetails: _alSoltarNota,
+													builder: (context, candidates, rejected) => IgnorePointer(child: Container(color: candidates.isEmpty ? Colors.transparent : Colors.black.withValues(alpha: 0.05))),
+												)),
 												if (_bloqueoWord)
 													Positioned.fill(child: BloqueoWord(actualizando: _actualizandoWord, incierto: _estadoWord == 'incierto', ocupado: _abriendoWord || _cerrandoWord, onCerrar: _forzarCierreWord)),
 												Positioned(
@@ -1337,10 +1425,11 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 													right: 12,
 													child: Column(
 														children: [
-															Tooltip(
-																message: !_esWord ? 'Estás trabajando en PDF' : _wordDesactualizado ? 'Actualizando vista previa de Word; espera o revisa el conversor' : 'Editar documento en Microsoft Word',
-																child: Material(color: _esWord ? context.primaryPurple : context.surfaceGrey, borderRadius: BorderRadius.circular(context.radiusMd), child: IconButton(icon: const Icon(Icons.edit_note_rounded), color: Colors.white, onPressed: _esWord && !_procesando ? _editarWord : null)),
-															),
+															BotonZoom(icono: Icons.sticky_note_2_outlined, tooltip: 'Notas', onTap: () => setState(() => _mostrarNotas = !_mostrarNotas)),
+															const SizedBox(height: 8),
+															BotonImprimir(bytes: _documentoUnido, habilitado: !_procesando && !_bloqueoWord),
+															const SizedBox(height: 8),
+															BotonAbrirExterno(esWord: _esWord, ruta: widget.rutaArchivoOriginal, habilitado: !_procesando, editarWord: _editarWord),
 															const SizedBox(height: 8),
 															BotonZoom(icono: Icons.add_rounded, tooltip: 'Acercar', onTap: () { if (_pdfController.isReady) _pdfController.zoomUp(); }),
 															const SizedBox(height: 8),
@@ -1423,6 +1512,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 							),
 						)
 					else
+					SizedBox(width: 300, child: Stack(fit: StackFit.expand, children: [
 					Container(
 						width: 300,
 						decoration: BoxDecoration(color: context.surfaceWhite, border: Border(left: BorderSide(color: context.borderColor))),
@@ -1452,7 +1542,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 												Center(
 													child: Draggable<Uint8List>(
 														data: widget.imagenFirmaBytes,
-														dragAnchorStrategy: (draggable, context, position) => _esModoVistoBueno ? const Offset(_ladoVb / 2, _ladoVb / 2) : const Offset(_anchoFirma / 2, _altoFirma / 2),
+														dragAnchorStrategy: (draggable, context, position) => _esModoVistoBueno ? const Offset(_ladoVb / 2, _ladoVb / 2) : Offset(_anchoFirma / 2, _altoFirma / 2),
 														feedback: Material(color: Colors.transparent, child: Opacity(opacity: 0.85, child: _esModoVistoBueno ? _selloVb() : SelloFirmaVisual(esModoVistoBueno: _esModoVistoBueno, hardwareDisponible: _hardwareDisponible, nombreFirmante: _nombreFirmante, dniFirmante: _dniFirmante, cargoSeleccionado: _cargoSeleccionado ?? '', motivoSeleccionado: _motivoSeleccionado, direccionOficina: _direccionOficina, totalPaginas: _totalPaginas, imagenFirmaBytes: widget.imagenFirmaBytes, imagenVistoBuenoBytes: widget.imagenVistoBuenoBytes, anchoFirma: _anchoFirma, altoFirma: _altoFirma, ladoImagen: _lado))),
 														childWhenDragging: Opacity(opacity: 0.3, child: Image.memory(_esModoVistoBueno ? widget.imagenVistoBuenoBytes : widget.imagenFirmaBytes, width: 50, height: 50)),
 														child: Container(
@@ -1680,6 +1770,13 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 							],
 						),
 					),
+					if (_mostrarNotas) Positioned(top: 12, left: 8, right: 8, bottom: 12, child: NotasFlotante(
+						notas: _notas.where((n) => !n.oculta).toList(), controller: _notaCtrl,
+						habilitado: widget.rutaArchivoOriginal != null && !_guardandoNota && !_cargandoNotas && !_procesando,
+						puedeArrastrar: !_bloqueoWord, cargando: _cargandoNotas,
+						onCerrar: () => setState(() => _mostrarNotas = false), onEliminar: _ocultarNota, onIrPagina: _irAPagina,
+					)),
+					])),
 				],
 			),
 			),

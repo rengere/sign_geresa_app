@@ -43,6 +43,35 @@ class SelloFirmaVisual extends StatelessWidget {
 		return motivo;
 	}
 
+	static List<String> lineasFirma({
+		required String nombre,
+		required String dni,
+		required String cargo,
+		required String motivo,
+		required int folios,
+	}) {
+		final ahora = DateTime.now();
+		return [
+			ConfigSelloFirma.labelFirmadoPor,
+			nombre,
+			if (cargo.isNotEmpty) cargo,
+			ConfigSelloFirma.textoDni(dni),
+			ConfigSelloFirma.textoFechaHoraFolios(ConfigSelloFirma.formatearFecha(ahora), ConfigSelloFirma.formatearHora(ahora), folios),
+			ConfigSelloFirma.textoMotivo(motivo),
+		];
+	}
+
+	static double anchoTextoFirma(double ladoImagen) => ConfigSelloFirma.anchoFirma - ladoImagen - 8;
+
+	static Size medirFirma(List<String> lineas, double ladoImagen) {
+		const estilo = TextStyle(fontSize: ConfigSelloFirma.fuenteNormal, height: ConfigSelloFirma.alturaLineaNormal, fontFamily: 'Arial', fontWeight: FontWeight.normal, letterSpacing: 0, wordSpacing: 0);
+		final anchoTexto = anchoTextoFirma(ladoImagen);
+		final painter = TextPainter(text: TextSpan(text: lineas.join('\n'), style: estilo), textDirection: TextDirection.ltr, textScaler: TextScaler.noScaling)..layout(maxWidth: anchoTexto);
+		final altoTexto = painter.height + 4;
+		painter.dispose();
+		return Size(ladoImagen + 8 + anchoTexto, altoTexto > ladoImagen ? altoTexto : ladoImagen);
+	}
+
 	@override
 	Widget build(BuildContext context) {
 		final ahora = DateTime.now();
@@ -96,28 +125,35 @@ class SelloFirmaVisual extends StatelessWidget {
 			);
 		}
 
+		final lineas = lineasFirma(nombre: nombreMostrar, dni: dniMostrar, cargo: cargoSeleccionado, motivo: motivoSeleccionado, folios: totalPaginas);
+		final natural = medirFirma(lineas, ladoImagen);
 		return SizedBox(
-			width: anchoFirma, height: altoFirma,
-			child: Row(
-				crossAxisAlignment: CrossAxisAlignment.center,
-				children: [
-					SizedBox(width: ladoImagen, height: ladoImagen, child: _imagenFirma()),
-					const SizedBox(width: 8),
-					Expanded(
-						child: Column(
-							mainAxisAlignment: MainAxisAlignment.center,
-							crossAxisAlignment: CrossAxisAlignment.start,
-							children: [
-								Text(ConfigSelloFirma.labelFirmadoPor, style: estiloNormal),
-								Text(nombreMostrar, style: estiloNormal),
-								if (cargoSeleccionado.isNotEmpty) Text(cargoSeleccionado, style: estiloNormal),
-								Text(ConfigSelloFirma.textoDni(dniMostrar), style: estiloNormal),
-								Text(ConfigSelloFirma.textoFechaHoraFolios(fechaStr, horaStr, totalPaginas), style: estiloNormal),
-								Text(ConfigSelloFirma.textoMotivo(motivoSeleccionado), style: estiloNormal),
-							],
+			width: anchoFirma,
+			height: altoFirma,
+			child: FittedBox(
+				fit: BoxFit.contain,
+				alignment: Alignment.topLeft,
+				child: SizedBox(
+					width: natural.width,
+					child: ConstrainedBox(
+						constraints: BoxConstraints(minHeight: natural.height),
+						child: Row(
+						crossAxisAlignment: CrossAxisAlignment.center,
+						children: [
+							_imagenFirma(),
+							const SizedBox(width: 8),
+							Expanded(
+								child: Text(
+									lineas.join('\n'),
+									style: estiloNormal.copyWith(fontFamily: 'Arial', fontWeight: FontWeight.normal, letterSpacing: 0, wordSpacing: 0, inherit: false),
+									textScaler: TextScaler.noScaling,
+									textDirection: TextDirection.ltr,
+								),
+							),
+						],
 						),
 					),
-				],
+				),
 			),
 		);
 	}

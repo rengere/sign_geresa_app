@@ -24,7 +24,7 @@ class ConfigSelloFirma {
 	static const String placeholderDni = '-------------';
 
 	// ── Sello de firma: estilos ──────────────────────────────────────
-	static const double fuenteNormal = 6.5;
+	static const double fuenteNormal = 7;
 	static const double alturaLineaNormal = 1.0;
 
 	static const Color colorTextoNormal = Colors.black;

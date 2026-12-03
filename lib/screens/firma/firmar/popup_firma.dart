@@ -252,28 +252,101 @@ class _PopupFirmaState extends State<PopupFirma> {
 	}
 
 	Widget _buildConfirmarVb(BuildContext context) {
-		return AlertDialog(
-			title: const Text('Confirmar visto bueno'),
-			content: const Text('¿Deseas confirmar el visto bueno del documento?'),
-			actions: [
-				TextButton(
-					onPressed: () => Navigator.of(context).pop(false),
-					child: const Text('Cancelar'),
+		return Dialog(
+			backgroundColor: context.surfaceWhite,
+			surfaceTintColor: Colors.transparent,
+			shape: RoundedRectangleBorder(
+				borderRadius: BorderRadius.circular(context.radiusLg),
+			),
+			child: Container(
+				width: 400,
+				padding: const EdgeInsets.all(32),
+				child: Column(
+					mainAxisSize: MainAxisSize.min,
+					children: [
+						Container(
+							padding: const EdgeInsets.all(16),
+							decoration: BoxDecoration(
+								color: context.primaryPurple.withValues(alpha: 0.1),
+								shape: BoxShape.circle,
+							),
+							child: Icon(
+								Icons.check_circle_outline_rounded,
+								size: 32,
+								color: context.primaryPurple,
+							),
+						),
+						const SizedBox(height: 24),
+						Text(
+							'Confirmar visto bueno',
+							textAlign: TextAlign.center,
+							style: TextStyle(
+								fontSize: 20,
+								fontWeight: FontWeight.w700,
+								color: context.textDark,
+							),
+						),
+						const SizedBox(height: 8),
+						Text(
+							'¿Deseas confirmar el visto bueno del documento?',
+							textAlign: TextAlign.center,
+							style: TextStyle(
+								fontSize: 14,
+								color: context.textGrey,
+							),
+						),
+						const SizedBox(height: 32),
+						Row(
+							children: [
+								Expanded(
+									child: OutlinedButton(
+										onPressed: () => Navigator.of(context).pop(false),
+										style: OutlinedButton.styleFrom(
+											backgroundColor: context.surfaceGrey,
+											foregroundColor: context.textDark,
+											side: BorderSide.none,
+											padding: const EdgeInsets.symmetric(vertical: 16),
+											shape: RoundedRectangleBorder(
+												borderRadius: BorderRadius.circular(context.radiusPill),
+											),
+										),
+										child: const Text('Cancelar'),
+									),
+								),
+								const SizedBox(width: 16),
+								Expanded(
+									child: ElevatedButton(
+										onPressed: () {
+											if (_estado != _EstadoDialogoFirma.confirmarVb) return;
+
+											setState(() {
+												_pdfFirmado = widget.docxBytes ?? widget.pdfBytes;
+												_estado = _EstadoDialogoFirma.cargando;
+											});
+
+											_finalizarGuardado();
+										},
+										style: ElevatedButton.styleFrom(
+											backgroundColor: context.primaryPurple,
+											foregroundColor: Colors.white,
+											elevation: 0,
+											padding: const EdgeInsets.symmetric(vertical: 16),
+											shape: RoundedRectangleBorder(
+												borderRadius: BorderRadius.circular(context.radiusPill),
+											),
+										),
+										child: const Text('Confirmar visto bueno'),
+									),
+								),
+							],
+						),
+					],
 				),
-				ElevatedButton(
-					onPressed: () {
-						if (_estado != _EstadoDialogoFirma.confirmarVb) return;
-						setState(() {
-							_pdfFirmado = widget.docxBytes ?? widget.pdfBytes;
-							_estado = _EstadoDialogoFirma.cargando;
-						});
-						_finalizarGuardado();
-					},
-					child: const Text('Confirmar visto bueno'),
-				),
-			],
+			),
 		);
 	}
+
+
 
 	Widget _buildPin(BuildContext context) {
 		return Container(
