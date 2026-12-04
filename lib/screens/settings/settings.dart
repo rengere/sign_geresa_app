@@ -1,6 +1,6 @@
 import 'package:firmador_geresa/screens/settings/firma_geresa.dart';
 import 'package:firmador_geresa/screens/settings/general/general_sgts.dart';
-import 'package:firmador_geresa/screens/settings/libre_office/libre_office.dart';
+import 'package:firmador_geresa/screens/settings/documentos/documentos.dart';
 import 'package:firmador_geresa/screens/settings/nxc/nextcloud_sgts.dart';
 import 'package:firmador_geresa/screens/settings/settings_box.dart';
 import 'package:flutter/material.dart';
@@ -31,9 +31,9 @@ class Settings extends StatelessWidget {
 				),
 
 				SettingsTabItem(
-					title: 'Libre Office',
+					title: 'Documentos',
 					icon: Icons.edit_document,
-					screen: LibreOffice(),
+					screen: Documentos(),
 				),
 
 

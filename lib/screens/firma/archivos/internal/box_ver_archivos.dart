@@ -2,6 +2,8 @@ import 'package:firmador_geresa/services/conversor_service.dart';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
+import 'package:path/path.dart' as p;
+import 'package:firmador_geresa/assets/tools/files_manag/file_route.dart';
 
 import 'package:calendar_date_picker2/calendar_date_picker2.dart';
 import 'package:file_picker/file_picker.dart';
@@ -16,7 +18,6 @@ import 'package:firmador_geresa/assets/tools/files_manag/folder_path_nxc.dart';
 import 'package:firmador_geresa/data/rutas_carpetas_docs.dart';
 
 // IMPORTAMOS EL NUEVO VISOR
-import 'visor_pdf_notas_dialog.dart'; 
 
 import 'archivo_menu_acciones.dart';
 import 'archivo_pdf.dart';
@@ -52,6 +53,7 @@ class _BoxVerArchivosState extends State<BoxVerArchivos> {
 
 	final ArchivosService _service = ArchivosService();
 	bool _guardandoPlantilla = false;
+	bool _abriendoDocumento = false;
 	final TextEditingController _busquedaCtrl = TextEditingController();
 
 	List<ArchivoPdf> _archivos = [];
@@ -199,7 +201,18 @@ class _BoxVerArchivosState extends State<BoxVerArchivos> {
 
 		try {
 			await _intentar(() async {
-				final datos = await rootBundle.load('lib/assets/docs/$rutaDoc');
+				final plantilla = File(p.join(folderPath, 'plantilla.docx'));
+				final Uint8List bytes;
+				if (await plantilla.exists()) {
+					try {
+						bytes = await plantilla.readAsBytes();
+					} on FileSystemException {
+						throw StateError('No se pudo leer la plantilla personalizada. Vuelve a configurarla.');
+					}
+				} else {
+					final datos = await rootBundle.load('lib/assets/docs/$rutaDoc');
+					bytes = datos.buffer.asUint8List(datos.offsetInBytes, datos.lengthInBytes);
+				}
 
 				// Obtener la ruta real del Escritorio de Windows.
 				final resultado = await Process.run('powershell.exe', [
@@ -235,6 +248,13 @@ class _BoxVerArchivosState extends State<BoxVerArchivos> {
 
 				final archivo = File(ruta);
 
+				// No permitir guardar ni abrir la plantilla interna como copia.
+				final interna = p.normalize(p.absolute(plantilla.path)).toLowerCase();
+				final salida = p.normalize(p.absolute(archivo.path)).toLowerCase();
+				if (salida == interna || (await plantilla.exists() && await archivo.exists() && await FileSystemEntity.identical(plantilla.path, archivo.path))) {
+					throw StateError('Selecciona otra ubicación para guardar la copia.');
+				}
+
 				if (ruta != destino && await archivo.exists()) {
 					throw FileSystemException(
 						'Ya existe un archivo con ese nombre. Elige otro nombre.',
@@ -242,13 +262,7 @@ class _BoxVerArchivosState extends State<BoxVerArchivos> {
 					);
 				}
 
-				await archivo.writeAsBytes(
-					datos.buffer.asUint8List(
-						datos.offsetInBytes,
-						datos.lengthInBytes,
-					),
-					flush: true,
-				);
+				await archivo.writeAsBytes(bytes, flush: true);
 
 				await _service.abrirPredeterminado(archivo.absolute.path);
 
@@ -272,12 +286,14 @@ class _BoxVerArchivosState extends State<BoxVerArchivos> {
 	}
 
 	// --- NUEVO MODAL DE CARGA ---
-	void _mostrarCarga(BuildContext context, ValueNotifier<String> mensaje) {
-		showDialog(
+	DialogRoute<void> _crearCarga(BuildContext context, ValueNotifier<String> mensaje) {
+		return DialogRoute<void>(
 			context: context,
 			barrierDismissible: false,
-			barrierColor: Colors.transparent,
-			builder: (ctx) => Center(
+			barrierColor: Colors.black26,
+			builder: (ctx) => PopScope(
+				canPop: false,
+				child: Center(
 				child: Material(
 					color: Colors.transparent,
 					child: Container(
@@ -321,54 +337,60 @@ class _BoxVerArchivosState extends State<BoxVerArchivos> {
 					),
 				),
 			),
+			),
 		);
 	}
 
 	Future<void> _firmarDocumentoProyectado(ArchivoPdf archivo) async {
+		if (_abriendoDocumento || !mounted) return;
+		_abriendoDocumento = true;
+		final mensaje = ValueNotifier<String>('Abriendo documento...');
+		final navegador = Navigator.of(context, rootNavigator: true);
+		final navegadorEditor = Navigator.of(context);
+		final carga = _crearCarga(context, mensaje);
 		bool cargaAbierta = false;
+		void cerrarCarga() {
+			if (!cargaAbierta) return;
+			cargaAbierta = false;
+			if (carga.isActive && navegador.mounted) navegador.removeRoute(carga);
+		}
 		try {
+			navegador.push<void>(carga);
+			cargaAbierta = true;
+			await WidgetsBinding.instance.endOfFrame;
+			debugPrint('[VerArchivos] Abriendo: ${archivo.nombre}');
 			final original = await File(archivo.ruta).readAsBytes();
-			final bytes = archivo.esWord ? await ConversorService.instancia.convertirWordAPdf(docxBytes: original, nombreArchivo: archivo.nombre) : original;
-
+			if (original.isEmpty) throw StateError('El documento está vacío.');
+			if (!mounted) return;
+			Uint8List bytes = original;
+			if (archivo.esWord) {
+				mensaje.value = 'Convirtiendo documento...';
+				await WidgetsBinding.instance.endOfFrame;
+				bytes = await ConversorService.instancia.convertirWordAPdf(docxBytes: original, nombreArchivo: archivo.nombre);
+				if (bytes.isEmpty) throw StateError('La conversión devolvió un documento vacío.');
+			}
+			if (!mounted) return;
+			mensaje.value = 'Leyendo DNIe...';
+			await WidgetsBinding.instance.endOfFrame;
 			final api = ApiService();
 			TitularCertificado? titular;
-			int intentos = 0;
-
-			// --- MOSTRAR MODAL DE CARGA ---
-			final mensajeCarga = ValueNotifier<String>('Leyendo DNIe...');
-			if (mounted) {
-				_mostrarCarga(context, mensajeCarga);
-				cargaAbierta = true;
-			}
-
-			while (intentos < 5) {
+			for (int intento = 0; intento < 5; intento++) {
 				try {
 					titular = await api.obtenerTitular();
 					break;
-				} catch (e) {
-					intentos++;
-					if (intentos >= 5) {
-						titular = null;
-						break;
-					}
-					await Future.delayed(const Duration(milliseconds: 200));
+				} catch (_) {
+					if (intento < 4) await Future.delayed(const Duration(milliseconds: 200));
 				}
 			}
-
-			// --- CERRAR MODAL DE CARGA ---
-			if (mounted) {
-				Navigator.of(context, rootNavigator: true).pop();
-				cargaAbierta = false;
-			}
-
 			if (!mounted) return;
-
+			mensaje.value = 'Preparando visualizador...';
+			await WidgetsBinding.instance.endOfFrame;
+			if (!mounted) return;
 			final dataNormal = await DefaultAssetBundle.of(context).load('lib/assets/images/logo_firma.png');
 			final dataVB = await DefaultAssetBundle.of(context).load('lib/assets/images/logo_vb.png');
-
 			if (!mounted) return;
-
-			final resultadoEditor = await Navigator.of(context).push<Map<String, dynamic>>(
+			cerrarCarga();
+			await navegadorEditor.push<Map<String, dynamic>>(
 				MaterialPageRoute(
 					builder: (_) => EditorFirmaModal(
 						pdfBytes: bytes,
@@ -379,23 +401,26 @@ class _BoxVerArchivosState extends State<BoxVerArchivos> {
 						dniFirmante: titular?.dni ?? '',
 						rutaArchivoOriginal: archivo.ruta,
 						wordOriginalBytes: archivo.esWord ? original : null,
-						alConfirmar: (ctx, datos) => _confirmarEditor(ctx, datos, archivo),
+						alConfirmar: (ctx, datos) async {
+							if (widget.tipo != 'proyectados') {
+								ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('Los documentos firmados no se pueden modificar desde Ver archivos.')));
+								return false;
+							}
+							return _confirmarEditor(ctx, datos, archivo);
+						},
 					),
 				),
 			);
-
-			if (resultadoEditor == null || !mounted) return;
-
-
 			if (mounted) await _cargar();
-
-		} catch (e) {
-			// Cerrar únicamente el modal de carga, si sigue abierto.
-			if (mounted && cargaAbierta) {
-				Navigator.of(context, rootNavigator: true).pop();
-			}
-			if (!mounted) return;
-			_aviso('Error al firmar: $e', error: true);
+		} catch (e, stack) {
+			debugPrint('[VerArchivos] Error en ${mensaje.value}: $e\n$stack');
+			cerrarCarga();
+			if (mounted) _aviso('Error al abrir documento: $e', error: true);
+		} finally {
+			cerrarCarga();
+			_abriendoDocumento = false;
+			// El notifier debe sobrevivir hasta que se retire el diálogo.
+			carga.completed.then((_) => mensaje.dispose());
 		}
 	}
 
@@ -432,6 +457,7 @@ class _BoxVerArchivosState extends State<BoxVerArchivos> {
 	}
 
 	Future<void> _ejecutarAccion(AccionArchivo accion, ArchivoPdf a) async {
+		if (_abriendoDocumento) return;
 		switch (accion) {
 			case AccionArchivo.verEnApp:
 				return _verEnApp(a);
@@ -456,17 +482,8 @@ class _BoxVerArchivosState extends State<BoxVerArchivos> {
 		}
 	}
 
-	Future<void> _verEnApp(ArchivoPdf a) async {
-		if (a.esWord) return _firmarDocumentoProyectado(a);
-		await showDialog(
-			context: context,
-			builder: (_) => VisorPdfNotasDialog( 
-				archivo: a, 
-				onAbrirExterno: () => _abrirExterno(a),
-			),
-		);
-		// AL VOLVER DEL VISOR, RECARGAMOS LA TABLA PARA VER SI HAY NUEVAS NOTAS
-		if (mounted) await _cargar();
+	Future<void> _verEnApp(ArchivoPdf a) {
+		return _firmarDocumentoProyectado(a);
 	}
 
 	Future<void> _abrirExterno(ArchivoPdf a) {

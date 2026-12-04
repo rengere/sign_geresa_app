@@ -1,20 +1,26 @@
+import 'dart:io';
+import 'package:path/path.dart' as p;
+import 'package:firmador_geresa/assets/tools/files_manag/file_route.dart';
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:firmador_geresa/assets/theme/app_theme.dart';
 import 'package:firmador_geresa/data/rutas_carpetas_docs.dart';
 import 'package:firmador_geresa/services/conversor_service.dart';
 
-class LibreOffice extends StatefulWidget {
-	const LibreOffice({super.key});
+class Documentos extends StatefulWidget {
+	const Documentos({super.key});
 
 	@override
-	State<LibreOffice> createState() => _LibreOfficeState();
+	State<Documentos> createState() => _DocumentosState();
 }
 
-class _LibreOfficeState extends State<LibreOffice> {
+class _DocumentosState extends State<Documentos> {
 	final ConversorService _conversor = ConversorService.instancia;
 
 	late final TextEditingController _ctrlRuta;
+	bool _guardandoPlantilla = false;
+	String get _rutaPlantilla => p.join(folderPath, 'plantilla.docx');
+	bool get _tienePlantilla => File(_rutaPlantilla).existsSync();
 
 	String _rutaActual = '';
 	bool _editando = false;
@@ -176,6 +182,112 @@ class _LibreOfficeState extends State<LibreOffice> {
 	// ==========================================
 	// CAMPO EDITABLE DE RUTA
 	// ==========================================
+
+	// ==========================================
+	// PLANTILLA DE DOCUMENTO PERSONALIZADA
+	// ==========================================
+
+	Future<void> _examinarPlantilla() async {
+		if (_guardandoPlantilla) return;
+		setState(() => _guardandoPlantilla = true);
+		Directory? temporal;
+		try {
+			final resultado = await FilePicker.platform.pickFiles(
+				dialogTitle: 'Seleccionar plantilla de documento',
+				type: FileType.custom,
+				allowedExtensions: ['docx'],
+				allowMultiple: false,
+			);
+			if (!mounted || resultado == null) return;
+			final ruta = resultado.files.single.path;
+			if (ruta == null || p.extension(ruta).toLowerCase() != '.docx') {
+				_mensaje('Selecciona un archivo Word (.docx).');
+				return;
+			}
+			final origen = File(ruta);
+			if (!await origen.exists()) {
+				if (mounted) _mensaje('El archivo seleccionado no está disponible.');
+				return;
+			}
+			if (!mounted) return;
+			if (_tienePlantilla) {
+				final confirmar = await showDialog<bool>(
+					context: context,
+					builder: (ctx) => AlertDialog(
+						title: const Text('Cambiar plantilla'),
+						content: const Text('¿Deseas reemplazar la plantilla actual por el documento seleccionado?'),
+						actions: [
+							TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancelar')),
+							TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Reemplazar')),
+						],
+					),
+				);
+				if (!mounted || confirmar != true) return;
+			}
+			final destino = File(_rutaPlantilla);
+			await destino.parent.create(recursive: true);
+			final mismaRuta = await destino.exists() && await FileSystemEntity.identical(origen.path, destino.path);
+			if (!mismaRuta) {
+				temporal = await destino.parent.createTemp('plantilla_');
+				final copia = await origen.copy(p.join(temporal.path, 'plantilla.docx'));
+				await copia.rename(destino.path);
+			}
+			if (mounted) _mensaje('Plantilla guardada correctamente.');
+		} catch (_) {
+			if (mounted) _mensaje('No se pudo guardar la plantilla. Comprueba que el archivo esté disponible e inténtalo nuevamente.');
+		} finally {
+			if (temporal != null) {
+				try {
+					await temporal.delete(recursive: true);
+				} catch (_) {}
+			}
+			if (mounted) setState(() => _guardandoPlantilla = false);
+		}
+	}
+
+	Widget _campoPlantilla(bool ocupado) {
+		final configurada = _tienePlantilla;
+		return Container(
+			width: double.infinity,
+			padding: const EdgeInsets.all(16),
+			decoration: BoxDecoration(
+				color: context.surfaceGrey,
+				borderRadius: BorderRadius.circular(context.radiusMd),
+				border: Border.all(color: context.borderColor),
+			),
+			child: Row(
+				children: [
+					Container(
+						width: 48,
+						height: 48,
+						decoration: BoxDecoration(
+							color: const Color(0xFF185ABD).withValues(alpha: 0.1),
+							borderRadius: BorderRadius.circular(8),
+						),
+						child: const Icon(Icons.description_outlined, color: Color(0xFF185ABD), size: 28),
+					),
+					const SizedBox(width: 12),
+					Expanded(
+						child: Column(
+							crossAxisAlignment: CrossAxisAlignment.start,
+							children: [
+								Text('Plantilla de Word', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: context.textDark)),
+								const SizedBox(height: 4),
+								Text(configurada ? 'Plantilla configurada' : 'Sin plantilla configurada', style: TextStyle(fontSize: 13, color: configurada ? Colors.green : context.textGrey)),
+							],
+						),
+					),
+					const SizedBox(width: 12),
+					OutlinedButton.icon(
+						onPressed: ocupado ? null : _examinarPlantilla,
+						icon: ocupado ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.upload_file_rounded),
+						label: Text(ocupado ? 'Procesando...' : configurada ? 'Cambiar plantilla' : 'Seleccionar plantilla'),
+						style: OutlinedButton.styleFrom(foregroundColor: context.primaryPurple, side: BorderSide(color: context.borderColor)),
+					),
+				],
+			),
+		);
+	}
 
 	Widget _campoRuta(bool ocupado) {
 		return Row(
@@ -466,6 +578,12 @@ class _LibreOfficeState extends State<LibreOffice> {
 								crossAxisAlignment: CrossAxisAlignment.start,
 								children: [
 
+									Text('Plantilla de documento', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: context.textDark)),
+									const SizedBox(height: 8),
+									Text('Selecciona un documento Word (.docx) para utilizarlo como plantilla.', style: TextStyle(fontSize: 14, color: context.textGrey)),
+									const SizedBox(height: 12),
+									_campoPlantilla(_guardandoPlantilla),
+									const Divider(height: 32),
 									Text('Configuración de conversores', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: context.textDark)),
 									const SizedBox(height: 12),
 									Text('Motor de conversión preferido', style: TextStyle(fontSize: 14, color: context.textDark)),

@@ -17,11 +17,14 @@ enum AccionArchivo {
 /// Items compartidos por el botón ⋮ y por el clic derecho.
 List<PopupMenuEntry<AccionArchivo>> construirItemsMenu(BuildContext context, {required bool esProyectado, bool esCompartido = false}) {
 	return [
-		_item(context, AccionArchivo.verEnApp, Icons.visibility_outlined, 'Ver en la app'),
-		if (esProyectado)
-			_item(context, AccionArchivo.firmarDigitalmente, Icons.draw_rounded, 'Firmar digitalmente', color: context.primaryPurple),
-		const PopupMenuDivider(),
-		_item(context, AccionArchivo.abrirExterno, Icons.open_in_new_rounded, 'Abrir documento'),
+		_item(
+			context,
+			AccionArchivo.verEnApp,
+			esProyectado ? Icons.draw_rounded : Icons.visibility_outlined,
+			esProyectado ? 'Abrir doc. y firmar' : 'Ver documento',
+			color: context.primaryPurple,
+		),
+		_item(context, AccionArchivo.abrirExterno, Icons.open_in_new_rounded, 'Ver externamente'),
 		_item(context, AccionArchivo.mostrarCarpeta, Icons.folder_open_outlined, 'Mostrar en carpeta'),
 		_item(context, AccionArchivo.descargar, Icons.download_outlined, 'Descargar'),
 		// _item(context, AccionArchivo.compartir, Icons.share_outlined, 'Compartir'), // <-- COMENTADO

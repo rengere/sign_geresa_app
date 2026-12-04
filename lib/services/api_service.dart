@@ -90,7 +90,7 @@ extension ApiServiceTitular on ApiService {
 		final res = await http.get(uri);
 
 		if (res.statusCode != 200) {
-			throw Exception('No se pudo leer el certificado. Verifica que el DNIe esté insertado.');
+			throw Exception(_detalle(res));
 		}
 
 		final json = jsonDecode(res.body) as Map<String, dynamic>;

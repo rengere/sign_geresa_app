@@ -100,7 +100,7 @@ class ArchivosToolbar extends StatelessWidget {
 					itemBuilder: (context) => const [
 						PopupMenuItem(
 							value: 'plantilla',
-							child: ListTile(leading: Icon(Icons.description_outlined), title: Text('Abrir plantilla')),
+							child: ListTile(leading: Icon(Icons.download_rounded), title: Text('Descargar plantilla')),
 						),
 						PopupMenuItem(
 							value: 'carpeta',
