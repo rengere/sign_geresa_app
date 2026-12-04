@@ -1102,7 +1102,28 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 			canPop: !_procesando && !_cargandoAnexos,
 			child: Scaffold(
 			backgroundColor: context.backgroundLight,
-			appBar: AppBar(title: const Text('Firma del documento'), elevation: 0, backgroundColor: context.surfaceWhite, foregroundColor: context.textDark),
+			appBar: AppBar(
+				title: Tooltip(
+					message: widget.nombreArchivo,
+					child: Row(
+						mainAxisSize: MainAxisSize.min,
+						children: [
+							Flexible(
+								child: Text(
+									p.basenameWithoutExtension(widget.nombreArchivo),
+									maxLines: 1,
+									softWrap: false,
+									overflow: TextOverflow.ellipsis,
+								),
+							),
+							Text(p.extension(widget.nombreArchivo)),
+						],
+					),
+				),
+				elevation: 0,
+				backgroundColor: context.surfaceWhite,
+				foregroundColor: context.textDark,
+			),
 			body: Row(
 				children: [
 					if (_panelLateral == _PanelLateral.referenciales && _referenciales.isNotEmpty)
@@ -1157,6 +1178,14 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 														controller: _pdfController,
 														params: PdfViewerParams(
 															backgroundColor: context.surfaceGrey,
+															pageDropShadow: BoxShadow(
+																color: (_esWord
+																	? const Color(0xFF185ABD)
+																	: const Color(0xFFD32F2F)).withOpacity(0.35),
+																blurRadius: 8,
+																spreadRadius: 1,
+																offset: const Offset(0, 2),
+															),
 															onViewerReady: (document, controller) {
 																setState(() {
 																	_totalPaginas = document.pages.length;
