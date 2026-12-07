@@ -444,7 +444,7 @@ class _BoxVerArchivosState extends State<BoxVerArchivos> {
 					rutaDestinoFinal: sesion?.destino ?? (requiereFirma ? rutaFirmados : rutaProyectados),
 					sesionAnexos: sesion,
 					anexosPendientes: (resultadoEditor['anexosPendientes'] as List?)?.cast<File>() ?? <File>[],
-					alGuardarFirma: requiereFirma ? () => _service.marcarFirmado(archivo) : archivo.esWord ? null : () => File(archivo.ruta).writeAsBytes(pdfProcesado, flush: true).then<void>((_) {}),
+					alGuardarFirma: resultadoEditor['recortado'] == true ? null : requiereFirma ? () => _service.marcarFirmado(archivo) : archivo.esWord ? null : () => File(archivo.ruta).writeAsBytes(pdfProcesado, flush: true).then<void>((_) {}),
 					esVistoBueno: !requiereFirma,
 					imagenSello: resultadoEditor['imagenSello'],
 					pagina: resultadoEditor['pagina'],

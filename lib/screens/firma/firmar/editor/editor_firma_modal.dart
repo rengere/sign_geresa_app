@@ -1,3 +1,5 @@
+import 'boton_recortar.dart';
+import 'recortar_documento_modal.dart';
 import 'notas_flotante.dart';
 import 'boton_imprimir.dart';
 import 'boton_abrir_externo.dart';
@@ -87,10 +89,10 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 	final TextEditingController _notaCtrl = TextEditingController();
 
 	Future<void> _cargarNotas() async {
-		final ruta = widget.rutaArchivoOriginal;
+		final ruta = _rutaNotas;
 		if (ruta == null) { if (mounted) setState(() => _cargandoNotas = false); return; }
 		try {
-			final hash = _hashNotas ?? NotasService.hashBytes(_wordGuardado ?? widget.wordOriginalBytes ?? widget.pdfBytes);
+			final hash = _hashNotas ?? NotasService.hashBytes(_recortado ? _pdfBase : (_wordGuardado ?? widget.wordOriginalBytes ?? widget.pdfBytes));
 			final notas = await NotasService.cargarNotas(ruta, hash: hash);
 			if (mounted) setState(() { _hashNotas = hash; _notas = notas; _cargandoNotas = false; });
 		} catch (e) {
@@ -102,7 +104,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 	}
 
 	Future<void> _guardarNotas(List<Nota> notas, {bool limpiar = false}) async {
-		final ruta = widget.rutaArchivoOriginal;
+		final ruta = _rutaNotas;
 		final hash = _hashNotas;
 		if (ruta == null || hash == null || _guardandoNota || _cargandoNotas) return;
 		setState(() => _guardandoNota = true);
@@ -186,8 +188,74 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 		imagenFirmaBytes: widget.imagenFirmaBytes, imagenVistoBuenoBytes: widget.imagenVistoBuenoBytes,
 		anchoFirma: _ladoVb, altoFirma: _ladoVb, ladoImagen: _lado,
 	);
+	Uint8List? _pdfAntesRecorte;
+	bool get _recortado => _pdfAntesRecorte != null;
+	String? get _rutaNotas => !_recortado ? widget.rutaArchivoOriginal : p.join(Directory.systemTemp.path, '${p.basenameWithoutExtension(widget.nombreArchivo)}_recortado.pdf');
+	bool get _puedeRecortar => !_procesando && !_bloqueoWord && !_actualizandoWord && !_consultandoWord && !_guardandoNota && !_cargandoNotas && !_cargandoAnexos && !_reinicioPendiente && !_documentoYaFirmado && _anexoSeleccionado == null && _referenciales.isEmpty && _tamanos.isNotEmpty;
+
+	Future<void> _recortarDocumento() async {
+		if (!_puedeRecortar) return;
+		setState(() => _procesando = true);
+		try {
+			// Verificación estricta: no recortar si la API no confirma ausencia de firmas.
+			final verificacion = await ApiService().verificar(pdfBytes: _pdfBase, nombreArchivo: '${p.basenameWithoutExtension(widget.nombreArchivo)}.pdf');
+			if (!mounted) return;
+			final firmas = verificacion['firmas'];
+			if (firmas is! List || firmas.isNotEmpty) throw StateError('No se puede recortar un documento firmado o no verificado.');
+			if (_esWord && (await WordEdicionService.estado(widget.rutaArchivoOriginal!) != 'cerrado' || !listEquals(_wordGuardado, await File(widget.rutaArchivoOriginal!).readAsBytes()))) {
+				throw StateError('Cierra Word y espera que se actualice la vista previa.');
+			}
+			if (!mounted) return;
+			int? totalOriginal;
+			if (_pdfAntesRecorte != null) {
+				final original = sf.PdfDocument(inputBytes: _pdfAntesRecorte!);
+				try { totalOriginal = original.pages.count; } finally { original.dispose(); }
+			}
+			final resultado = await showDialog<({bool desdeOriginal, Set<int> paginas})>(
+				context: context,
+				barrierDismissible: false,
+				builder: (_) => RecortarDocumentoModal(bytes: _pdfBase, total: _totalPaginas, recortado: _recortado, bytesOriginales: _pdfAntesRecorte, totalOriginal: totalOriginal),
+			);
+			if (!mounted || resultado == null) return;
+			final restaurar = resultado.desdeOriginal && resultado.paginas.length == totalOriginal;
+			final fuente = resultado.desdeOriginal ? _pdfAntesRecorte! : _pdfBase;
+			final bytes = restaurar ? fuente : await generarPdfRecortado(fuente, resultado.paginas);
+			final doc = sf.PdfDocument(inputBytes: bytes);
+			late List<Size> tamanos;
+			try { tamanos = [for (int i = 0; i < doc.pages.count; i++) doc.pages[i].size]; } finally { doc.dispose(); }
+			if (!mounted) return;
+			setState(() {
+				_pdfAntesRecorte = restaurar ? null : (_pdfAntesRecorte ?? _pdfBase);
+				_pdfBase = bytes;
+				_documentoUnido = bytes;
+				_revisionVista++;
+				_totalPaginas = tamanos.length;
+				_tamanos = tamanos;
+				_paginaFirma = 1;
+				_paginaCtrl.text = '1';
+				_posicionPorcentual = null;
+				_posicionCorrelativo = null;
+				_posicionQr = null;
+				_reiniciarVb();
+				_convertirVbAPdf = true;
+				_hashNotas = null;
+				_notas = [];
+				_cargandoNotas = true;
+				if (restaurar && _esWord) _estadoWord = 'incierto';
+			});
+			await _cargarNotas();
+		} catch (e) {
+			if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('No se pudo recortar: $e')));
+		} finally {
+			if (mounted) {
+				setState(() => _procesando = false);
+				if (_esWord) await _vigilarEstadoWord();
+			}
+		}
+	}
+
 	bool _procesando = false;
-	bool get _esWord => widget.wordOriginalBytes != null && widget.rutaArchivoOriginal != null;
+	bool get _esWord => !_recortado && widget.wordOriginalBytes != null && widget.rutaArchivoOriginal != null;
 	Uint8List? _wordGuardado;
 	Timer? _vigilarWord;
 	bool _actualizandoWord = false;
@@ -832,7 +900,8 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 	}
 
 	Future<void> _entregarConfirmacion(Map<String, dynamic> datos) async {
-		datos['hashNotasOrigen'] = _hashNotas ?? NotasService.hashBytes(widget.wordOriginalBytes ?? widget.pdfBytes);
+		datos['recortado'] = _recortado;
+		datos['hashNotasOrigen'] = _hashNotas ?? NotasService.hashBytes(_recortado ? _pdfBase : (widget.wordOriginalBytes ?? widget.pdfBytes));
 		final confirmar = widget.alConfirmar;
 		if (confirmar == null) {
 			Navigator.of(context).pop(datos);
@@ -1102,28 +1171,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 			canPop: !_procesando && !_cargandoAnexos,
 			child: Scaffold(
 			backgroundColor: context.backgroundLight,
-			appBar: AppBar(
-				title: Tooltip(
-					message: widget.nombreArchivo,
-					child: Row(
-						mainAxisSize: MainAxisSize.min,
-						children: [
-							Flexible(
-								child: Text(
-									p.basenameWithoutExtension(widget.nombreArchivo),
-									maxLines: 1,
-									softWrap: false,
-									overflow: TextOverflow.ellipsis,
-								),
-							),
-							Text(p.extension(widget.nombreArchivo)),
-						],
-					),
-				),
-				elevation: 0,
-				backgroundColor: context.surfaceWhite,
-				foregroundColor: context.textDark,
-			),
+			appBar: AppBar(title: Tooltip(message: widget.nombreArchivo, child: Row(mainAxisSize: MainAxisSize.min, children: [Flexible(child: Text(p.basenameWithoutExtension(widget.nombreArchivo), maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis)), Text(_recortado ? '.pdf' : p.extension(widget.nombreArchivo))])), elevation: 0, backgroundColor: context.surfaceWhite, foregroundColor: context.textDark),
 			body: Row(
 				children: [
 					if (_panelLateral == _PanelLateral.referenciales && _referenciales.isNotEmpty)
@@ -1178,14 +1226,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 														controller: _pdfController,
 														params: PdfViewerParams(
 															backgroundColor: context.surfaceGrey,
-															pageDropShadow: BoxShadow(
-																color: (_esWord
-																	? const Color(0xFF185ABD)
-																	: const Color(0xFFD32F2F)).withOpacity(0.35),
-																blurRadius: 8,
-																spreadRadius: 1,
-																offset: const Offset(0, 2),
-															),
+															pageDropShadow: BoxShadow(color: (_esWord ? const Color(0xFF185ABD) : const Color(0xFFD32F2F)).withOpacity(0.35), blurRadius: 8, spreadRadius: 1, offset: const Offset(0, 2)),
 															onViewerReady: (document, controller) {
 																setState(() {
 																	_totalPaginas = document.pages.length;
@@ -1478,7 +1519,9 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 													right: 12,
 													child: Column(
 														children: [
-															BotonAbrirExterno(esWord: _esWord, ruta: widget.rutaArchivoOriginal, habilitado: !_procesando, editarWord: _editarWord),
+															BotonAbrirExterno(esWord: _esWord, ruta: widget.rutaArchivoOriginal, habilitado: !_procesando, editarWord: _editarWord, pdfTemporal: _recortado ? _documentoUnido : null),
+															const SizedBox(height: 8),
+															BotonRecortar(habilitado: _puedeRecortar, recortado: _recortado, onTap: _recortarDocumento),
 															const SizedBox(height: 8),
 															BotonImprimir(bytes: _documentoUnido, habilitado: !_procesando && !_bloqueoWord),
 															const SizedBox(height: 8),
