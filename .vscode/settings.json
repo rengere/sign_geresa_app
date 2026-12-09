@@ -1,0 +1,14 @@
+{
+	"editor.insertSpaces": false,
+	"editor.tabSize": 4,
+	"editor.detectIndentation": false,
+	"editor.formatOnSave": false,
+	"editor.renderWhitespace": "none",
+
+	"[dart]": {
+		"editor.insertSpaces": false,
+		"editor.tabSize": 4,
+		"editor.detectIndentation": false,
+		"editor.formatOnSave": false
+	}
+}
