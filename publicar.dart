@@ -1,164 +1,89 @@
 import 'dart:io';
 
-const String _pubspec = 'pubspec.yaml';
-
 Future<void> main(List<String> args) async {
-	final simular = args.contains('--simular');
-
-	_linea('');
-	_linea('=== Publicar nueva version${simular ? ' (SIMULACION)' : ''} ===');
-	_linea('');
-
-	// 1. Comprobaciones previas
-	if (!File(_pubspec).existsSync()) {
-		_salir('No encuentro pubspec.yaml. Ejecuta el script desde la carpeta del proyecto:\n  dart tools\\publicar.dart');
-	}
-	if (!Directory('.git').existsSync()) {
-		_salir('Esta carpeta no es un repositorio de git (no existe la carpeta .git).');
-	}
 	try {
-		await Process.run('git', ['--version']);
-	} on ProcessException {
-		_salir('No encuentro git en esta PC.');
-	}
-
-	// 2. Leer la version actual
-	final original = File(_pubspec).readAsStringSync();
-	final patron = RegExp(r'^version:\s*(\d+)\.(\d+)\.(\d+)(?:\+(\d+))?', multiLine: true);
-	final coincidencia = patron.firstMatch(original);
-	if (coincidencia == null) {
-		_salir('No pude leer la linea "version:" de pubspec.yaml. Formato esperado: version: 1.0.0+1');
-	}
-
-	final mayor = int.parse(coincidencia.group(1)!);
-	final menor = int.parse(coincidencia.group(2)!);
-	final parche = int.parse(coincidencia.group(3)!);
-	final compilacion = coincidencia.group(4) == null ? null : int.parse(coincidencia.group(4)!);
-
-	final actual = '$mayor.$menor.$parche${compilacion == null ? '' : '+$compilacion'}';
-	final versionNueva = '$mayor.$menor.${parche + 1}';
-	final lineaNueva = compilacion == null ? versionNueva : '$versionNueva+${compilacion + 1}';
-	final etiqueta = 'v$versionNueva';
-
-	// 3. Comprobaciones de git
-	final rama = await _leer(['rev-parse', '--abbrev-ref', 'HEAD']);
-	if (rama.isEmpty || rama == 'HEAD') {
-		_salir('No estas en una rama (HEAD separado). Cambia a tu rama principal con: git checkout main');
-	}
-	final remoto = await _leer(['remote', 'get-url', 'origin']);
-
-	if ((await _leer(['tag', '--list', etiqueta])).isNotEmpty) {
-		_salir('La etiqueta $etiqueta ya existe en tu PC. Revisa con: git tag');
-	}
-	if ((await _leer(['ls-remote', '--tags', 'origin', 'refs/tags/$etiqueta'])).isNotEmpty) {
-		_salir('La etiqueta $etiqueta ya existe en GitHub. Alguien publico esa version antes.');
-	}
-
-	// 4. Pedir el comentario
-	_linea('Version actual : $actual');
-	_linea('Version nueva  : $lineaNueva');
-	_linea('Etiqueta       : $etiqueta');
-	_linea('Rama           : $rama');
-	_linea('');
-
-	stdout.write('Comentario del commit: ');
-	final comentario = (stdin.readLineSync() ?? '').trim();
-	if (comentario.isEmpty) {
-		_salir('El comentario no puede estar vacio.');
-	}
-	final mensajeFinal = '$comentario (v$versionNueva)';
-
-	// 5. Resumen y confirmacion
-	_linea('');
-	_linea('Se hara lo siguiente:');
-	_linea('  1. pubspec.yaml -> version: $lineaNueva');
-	_linea('  2. git add .');
-	_linea('  3. git commit -m "$mensajeFinal"');
-	_linea('  4. git push origin $rama');
-	_linea('  5. git tag $etiqueta');
-	_linea('  6. git push origin $etiqueta');
-	_linea('');
-
-	if (simular) {
-		_linea('Simulacion: no se cambio nada.');
-		return;
-	}
-
-	stdout.write('Continuar? (s/n): ');
-	final respuesta = (stdin.readLineSync() ?? '').trim().toLowerCase();
-	if (!['s', 'si', 'sí', 'y', 'yes'].contains(respuesta)) {
-		_linea('Cancelado. No se cambio nada.');
-		return;
-	}
-
-	// 6. Ejecutar
-	_linea('');
-	File(_pubspec).writeAsStringSync(
-		original.replaceFirstMapped(patron, (_) => 'version: $lineaNueva'),
-	);
-	_linea('pubspec.yaml actualizado a $lineaNueva');
-
-	final pasos = <List<String>>[
-		['add', '.'],
-		['commit', '-m', mensajeFinal],
-		['push', 'origin', rama],
-		['tag', etiqueta],
-		['push', 'origin', etiqueta],
-	];
-
-	for (var i = 0; i < pasos.length; i++) {
-		final bien = await _git(pasos[i]);
-		if (bien) continue;
-
-		stderr.writeln('');
-		if (i < 2) {
-			// El commit todavia no se hizo: se deja pubspec.yaml como estaba.
-			File(_pubspec).writeAsStringSync(original);
-			stderr.writeln('ERROR: fallo "git ${pasos[i].first}". No se publico nada y pubspec.yaml volvio a $actual.');
-		} else {
-			stderr.writeln('ERROR: fallo "git ${pasos[i].first}". El commit YA esta guardado en tu PC.');
-			stderr.writeln('Cuando resuelvas el problema (internet o credenciales), ejecuta lo que falta, uno por uno:');
-			for (var j = i; j < pasos.length; j++) {
-				stderr.writeln('  git ${pasos[j].join(' ')}');
-			}
+		final simular = args.contains('--simular');
+		Directory.current = File.fromUri(Platform.script).parent;
+		final archivo = File('pubspec.yaml');
+		if (!archivo.existsSync() || !File('.github/workflows/release.yml').existsSync()) {
+			throw StateError('No se encontro pubspec.yaml o release.yml.');
 		}
-		exit(1);
+		print('\nPUBLICADOR FIRMA GERESA - FLUTTER\n');
+		if (simular) print('MODO SIMULACION\n');
+		final original = archivo.readAsStringSync();
+		final patron = RegExp(r'^version:[ \t]*(\d+)\.(\d+)\.(\d+)(?:\+(\d+))?[ \t]*(?=\r?$)', multiLine: true);
+		final m = patron.firstMatch(original);
+		if (m == null) throw StateError('Version de pubspec.yaml no valida.');
+		final a = int.parse(m.group(1)!);
+		final b = int.parse(m.group(2)!);
+		final c = int.parse(m.group(3)!);
+		final build = m.group(4);
+		final actual = '$a.$b.$c${build == null ? '' : '+$build'}';
+		final rama = await leer(['branch', '--show-current']);
+		if (rama.isEmpty) throw StateError('No hay rama activa.');
+		final remoto = await leer(['remote', 'get-url', 'origin']);
+		print('Version actual: $actual\n');
+		print('TIPO DE ACTUALIZACION\n');
+		print('[1] MAJOR - Cambios incompatibles');
+		print('[2] MINOR - Nuevas funcionalidades');
+		print('[3] PATCH - Correccion de errores');
+		final opcion = pedir('Seleccione una opcion (1/2/3): ', ['1', '2', '3']);
+		final nueva = opcion == '1' ? '${a + 1}.0.0' : opcion == '2' ? '$a.${b + 1}.0' : '$a.$b.${c + 1}';
+		final version = build == null ? nueva : '$nueva+${int.parse(build) + 1}';
+		final tag = 'v$nueva';
+		if ((await leer(['tag', '--list', tag])).isNotEmpty || (await leer(['ls-remote', '--tags', 'origin', 'refs/tags/$tag'])).isNotEmpty) {
+			throw StateError('La etiqueta $tag ya existe.');
+		}
+		final comentario = pedir('Descripcion de los cambios: ');
+		final mensaje = '$comentario ($tag)';
+		print('\nRESUMEN\n');
+		print('Version actual : $actual\nVersion nueva  : $version\nEtiqueta       : $tag\nRama           : $rama\nComentario     : $comentario');
+		print('\nARCHIVOS PENDIENTES\n');
+		print(await leer(['status', '--short']));
+		if (pedir('Publicar $tag? (s/n): ', ['s', 'n']) == 'n') {
+			print('Publicacion cancelada.');
+			return;
+		}
+		if (simular) {
+			print('Simulacion completada. No se modifico ni publico nada.');
+			return;
+		}
+		print('\nPUBLICANDO\n');
+		archivo.writeAsStringSync(original.replaceFirstMapped(patron, (_) => 'version: $version'));
+		await git(['add', '.']);
+		await git(['commit', '-m', mensaje]);
+		await git(['push', 'origin', rama]);
+		await git(['tag', '-a', tag, '-m', comentario]);
+		await git(['push', 'origin', tag]);
+		print('\nPUBLICACION ENVIADA\nEtiqueta: $tag');
+		final repo = RegExp(r'github\.com[:/](.+?)(?:\.git)?$').firstMatch(remoto)?.group(1);
+		if (repo != null) print('Actions: https://github.com/$repo/actions\nReleases: https://github.com/$repo/releases');
+		print('GitHub Actions debe finalizar correctamente para generar la release.');
+	} catch (e) {
+		stderr.writeln('\nERROR: $e\nRevise git status y las etiquetas antes de reintentar.');
+		exitCode = 1;
 	}
+}
 
-	_linea('');
-	_linea('Listo: $etiqueta publicada en git.');
-	final actions = _urlActions(remoto);
-	if (actions != null) {
-		_linea('Sigue la compilacion aqui: $actions');
+String pedir(String texto, [List<String>? opciones]) {
+	while (true) {
+		stdout.write(texto);
+		final entrada = stdin.readLineSync();
+		if (entrada == null) throw StateError('Entrada cancelada.');
+		final valor = entrada.trim();
+		if (opciones == null ? valor.isNotEmpty : opciones.contains(valor.toLowerCase())) return opciones == null ? valor : valor.toLowerCase();
+		print('Entrada no valida. Intente nuevamente.');
 	}
-	_linea('Cuando termine (unos 5 minutos), las apps instaladas mostraran el boton de actualizar.');
 }
 
-void _linea(String texto) => stdout.writeln(texto);
-
-Never _salir(String mensaje) {
-	stderr.writeln('');
-	stderr.writeln('ERROR: $mensaje');
-	exit(1);
-}
-
-/// Ejecuta git mostrando su salida en pantalla (permite ver avisos y pedir credenciales).
-Future<bool> _git(List<String> args) async {
-	stdout.writeln('> git ${args.join(' ')}');
-	final proceso = await Process.start('git', args, mode: ProcessStartMode.inheritStdio);
-	return await proceso.exitCode == 0;
-}
-
-/// Ejecuta git y devuelve su texto de salida. Si falla, termina el script.
-Future<String> _leer(List<String> args) async {
+Future<String> leer(List<String> args) async {
 	final r = await Process.run('git', args);
-	if (r.exitCode != 0) {
-		_salir('Fallo "git ${args.join(' ')}":\n${r.stderr}');
-	}
+	if (r.exitCode != 0) throw StateError('git ${args.join(' ')}: ${r.stderr}');
 	return (r.stdout as String).trim();
 }
 
-String? _urlActions(String remoto) {
-	final m = RegExp(r'github\.com[:/](.+?)(?:\.git)?$').firstMatch(remoto);
-	return m == null ? null : 'https://github.com/${m.group(1)}/actions';
+Future<void> git(List<String> args) async {
+	print('> git ${args.join(' ')}');
+	final p = await Process.start('git', args, mode: ProcessStartMode.inheritStdio);
+	if (await p.exitCode != 0) throw StateError('Fallo git ${args.first}.');
 }
