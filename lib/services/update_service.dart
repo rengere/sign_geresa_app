@@ -75,7 +75,7 @@ class UpdateService {
 		final cliente = http.Client();
 		var entregado = false;
 		var apiDetenida = false;
-		Process? instalador;
+		
 		try {
 			final plan = <Map<String,dynamic>>[];
 			for (final m in modulos) {
@@ -108,7 +108,15 @@ class UpdateService {
 			if (prep.exitCode != 0) throw StateError('No se pudo preparar la actualización: ${prep.stderr}');
 			progreso('Iniciando instalador', null);
 			// El instalador confirma su inicio antes de detener la API o cerrar Flutter.
-			instalador = await Process.start('powershell.exe', args, mode: ProcessStartMode.detached, workingDirectory: tmp.path);
+			final lanzador = await File(p.join(tmp.path,'lanzar.ps1')).writeAsString(_lanzador);
+			final lanzamiento = await Process.start(
+				'powershell.exe',
+				['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',lanzador.path],
+				mode: ProcessStartMode.normal,
+			);
+			// Drenar ambas salidas sin esperar su cierre: el hijo puede heredar los pipes.
+			lanzamiento.stdout.drain<void>().ignore();
+			lanzamiento.stderr.drain<void>().ignore();
 			final listo = File(p.join(tmp.path,'listo.flag'));
 			final limite = DateTime.now().add(const Duration(seconds: 20));
 			while (!await listo.exists()) {
@@ -130,7 +138,6 @@ class UpdateService {
 			exit(0);
 		} catch (_) {
 			try { await File(p.join(tmp.path,'cancelar.flag')).writeAsString('cancelar', flush:true); } catch (_) {}
-			instalador?.kill();
 			if (apiDetenida) await SignerService.start();
 			rethrow;
 		} finally {
@@ -138,6 +145,19 @@ class UpdateService {
 			if (!entregado) debugPrint('[Actualización] Archivos de diagnóstico: ${tmp.path}');
 		}
 	}
+	static const _lanzador = r'''
+$ErrorActionPreference = 'Stop'
+try {
+	$exe = Join-Path $PSHOME 'powershell.exe'
+	$script = Join-Path $PSScriptRoot 'actualizar.ps1'
+	$argumentos = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $script + '"'
+	$proceso = Start-Process -FilePath $exe -ArgumentList $argumentos -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -RedirectStandardOutput (Join-Path $PSScriptRoot 'instalador.stdout.log') -RedirectStandardError (Join-Path $PSScriptRoot 'instalador.stderr.log') -PassThru
+	('PID instalador: ' + $proceso.Id) | Set-Content -LiteralPath (Join-Path $PSScriptRoot 'lanzamiento.log')
+} catch {
+	$_ | Out-String | Add-Content -LiteralPath (Join-Path $PSScriptRoot 'lanzamiento.log')
+	exit 1
+}
+''';
 	static const _script = r'''
 param([switch]$Preparar)
 $ErrorActionPreference = 'Stop'
