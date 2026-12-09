@@ -1,3 +1,4 @@
+import 'package:firmador_geresa/screens/settings/acerca_de/acerca_de.dart';
 import 'package:firmador_geresa/screens/settings/firma_geresa.dart';
 import 'package:firmador_geresa/screens/settings/general/general_sgts.dart';
 import 'package:firmador_geresa/screens/settings/documentos/documentos.dart';
@@ -34,6 +35,12 @@ class Settings extends StatelessWidget {
 					title: 'Documentos',
 					icon: Icons.edit_document,
 					screen: Documentos(),
+				),
+
+				SettingsTabItem(
+					title: 'Acerca de',
+					icon: Icons.info_outline,
+					screen: AcercaDe(),
 				),
 
 

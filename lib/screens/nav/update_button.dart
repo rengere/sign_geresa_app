@@ -58,12 +58,10 @@ class _UpdateButtonState extends State<UpdateButton> with SingleTickerProviderSt
 		final progreso = ValueNotifier<double?>(null);
 		final etapa = ValueNotifier<String>('Preparando actualización');
 		final nav = Navigator.of(context,rootNavigator:true);
-		final dialogo = showDialog<void>(context:context,barrierDismissible:false,builder:(ctx)=>PopScope(canPop:false,child:AlertDialog(
-			title:const Text('Actualizando Firma GERESA'),
-			content:SizedBox(width:380,child:AnimatedBuilder(animation:Listenable.merge([progreso,etapa]),builder:(ctx,_)=>Column(mainAxisSize:MainAxisSize.min,children:[
-				LinearProgressIndicator(value:progreso.value,color:ctx.primaryPurple),const SizedBox(height:12),Text(etapa.value),const SizedBox(height:8),const Text('No cierres la aplicación.'),
-			]))),
-		)));
+		final dialogo = showDialog<void>(context:context,barrierDismissible:false,builder:(_)=>PopScope(
+			canPop:false,
+			child:_DialogoProgreso(progreso:progreso, etapa:etapa),
+		));
 		try {
 			await UpdateService.instalar(modulos,(texto,valor){etapa.value=texto;progreso.value=valor;});
 		} catch(e) {
@@ -82,5 +80,56 @@ class _UpdateButtonState extends State<UpdateButton> with SingleTickerProviderSt
 			final t=Curves.easeInOut.transform(_pulso.value);
 			return Container(decoration:BoxDecoration(shape:BoxShape.circle,boxShadow:[BoxShadow(color:context.primaryPurple.withValues(alpha:0.45*(1-t)),blurRadius:6+14*t,spreadRadius:1+5*t)]),child:child);
 		},child:Badge(smallSize:10,backgroundColor:context.accentOrange,child:FloatingActionButton.small(heroTag:'btn_actualizar',tooltip:'Actualizaciones disponibles',backgroundColor:context.primaryPurple,foregroundColor:Colors.white,elevation:2,onPressed:_instalando?null:_alPresionar,child:const Icon(Icons.browser_updated))));
+	}
+}
+
+class _DialogoProgreso extends StatelessWidget {
+	final ValueNotifier<double?> progreso;
+	final ValueNotifier<String> etapa;
+
+	const _DialogoProgreso({required this.progreso, required this.etapa});
+
+	@override
+	Widget build(BuildContext context) {
+		return AlertDialog(
+			backgroundColor: context.surfaceWhite,
+			surfaceTintColor: Colors.transparent,
+			shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(context.radiusLg)),
+			title: const Text('Actualizando Firma GERESA'),
+			content: SizedBox(
+				width: 380,
+				child: AnimatedBuilder(
+					animation: Listenable.merge([progreso, etapa]),
+					builder: (context, _) {
+						final valor = progreso.value;
+						return Column(
+							mainAxisSize: MainAxisSize.min,
+							crossAxisAlignment: CrossAxisAlignment.start,
+							children: [
+								ClipRRect(
+									borderRadius: BorderRadius.circular(context.radiusPill),
+									child: LinearProgressIndicator(
+										value: valor,
+										minHeight: 8,
+										color: context.primaryPurple,
+										backgroundColor: context.surfaceGrey,
+									),
+								),
+								const SizedBox(height: 12),
+								Text(
+									valor == null ? '${etapa.value}…' : '${etapa.value} ${(valor * 100).toStringAsFixed(0)} %',
+									style: Theme.of(context).textTheme.titleSmall,
+								),
+								const SizedBox(height: 4),
+								Text(
+									'No cierres la aplicación. Se reiniciará sola al terminar.',
+									style: Theme.of(context).textTheme.bodyMedium,
+								),
+							],
+						);
+					},
+				),
+			),
+		);
 	}
 }
