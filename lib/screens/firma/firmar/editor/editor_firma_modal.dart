@@ -690,12 +690,12 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 
 	Future<void> _seleccionarArchivosAnexos() async {
 		try {
-			final result = await FilePicker.platform.pickFiles(allowMultiple: true, type: FileType.custom, allowedExtensions: ['pdf']);
+			final result = await FilePicker.platform.pickFiles(allowMultiple: true, type: FileType.custom, allowedExtensions: ['pdf', 'docx', 'doc']);
 			if (result == null) return;
 			final archivos = result.paths.whereType<String>().map((ruta) => File(ruta)).toList();
 			if (archivos.isEmpty) return;
 			for (final archivo in archivos) {
-				if (p.extension(archivo.path).toLowerCase() != '.pdf') throw StateError('Solo se admiten archivos PDF.');
+				if (!['.pdf', '.docx', '.doc'].contains(p.extension(archivo.path).toLowerCase())) throw StateError('Solo se admiten archivos PDF y Word.');
 				if (!await archivo.exists()) throw StateError('Archivo no encontrado: ${archivo.path}');
 			}
 			if (!mounted) return;

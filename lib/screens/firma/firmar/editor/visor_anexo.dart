@@ -16,11 +16,12 @@ class VisorAnexo extends StatefulWidget {
 class _VisorAnexoState extends State<VisorAnexo> {
 	final PdfViewerController _controller = PdfViewerController();
 	late Future<Uint8List> _documento;
+	bool get _esWord => ['.docx', '.doc'].contains(p.extension(widget.archivo.path).toLowerCase());
 
 	@override
 	void initState() {
 		super.initState();
-		_documento = _cargar();
+		if (!_esWord) _documento = _cargar();
 	}
 
 	Future<Uint8List> _cargar() async {
@@ -30,8 +31,41 @@ class _VisorAnexoState extends State<VisorAnexo> {
 		return widget.archivo.readAsBytes();
 	}
 
+	Future<void> _abrirWord() async {
+		try {
+			if (!await widget.archivo.exists()) throw StateError('No se encontró el archivo original.');
+			final resultado = await Process.run('explorer.exe', [widget.archivo.absolute.path]);
+			if (resultado.exitCode != 0 && resultado.exitCode != 1) throw StateError('No se pudo abrir el documento Word.');
+		} catch (e) {
+			if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+		}
+	}
+
+	Widget _vistaWord(BuildContext context) {
+		return Center(
+			child: Padding(
+				padding: const EdgeInsets.all(24),
+				child: Column(
+					mainAxisSize: MainAxisSize.min,
+					children: [
+						Icon(Icons.description_outlined, size: 64, color: Colors.blue.shade700),
+						const SizedBox(height: 16),
+						Text(p.basename(widget.archivo.path), textAlign: TextAlign.center),
+						const SizedBox(height: 12),
+						const Text('El documento Word se adjuntará en su formato original.', textAlign: TextAlign.center),
+						const SizedBox(height: 8),
+						const Text('Puedes abrirlo con la aplicación asociada de Windows. Los cambios externos pueden modificar el archivo original.', textAlign: TextAlign.center),
+						const SizedBox(height: 16),
+						OutlinedButton.icon(onPressed: _abrirWord, icon: const Icon(Icons.open_in_new_rounded), label: const Text('Abrir documento Word')),
+					],
+				),
+			),
+		);
+	}
+
 	@override
 	Widget build(BuildContext context) {
+		if (_esWord) return _vistaWord(context);
 		return Padding(
 			padding: const EdgeInsets.all(24),
 			child: Column(

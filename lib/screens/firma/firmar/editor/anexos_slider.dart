@@ -137,7 +137,11 @@ class _AnexosSliderState extends State<AnexosSlider> {
 															padding: const EdgeInsets.all(8),
 															decoration: BoxDecoration(color: context.surfaceWhite, borderRadius: BorderRadius.circular(8), border: Border.all(color: widget.rutaSeleccionada == archivo.path ? context.primaryPurple : context.borderColor)),
 															child: Row(children: [
-																Icon(Icons.insert_drive_file_outlined, size: 20, color: context.textGrey),
+																Icon(
+																p.extension(archivo.path).toLowerCase() == '.pdf' ? Icons.picture_as_pdf_outlined : Icons.description_outlined,
+																size: 20,
+																color: p.extension(archivo.path).toLowerCase() == '.pdf' ? context.errorRed : Colors.blue.shade700,
+															),
 																const SizedBox(width: 8),
 																Expanded(child: Text(p.basename(archivo.path), maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: context.textDark))),
 																IconButton(tooltip: 'Quitar anexo', icon: Icon(Icons.close, size: 16, color: context.errorRed), onPressed: widget.ocupado ? null : () => widget.onEliminar(archivo.path), padding: EdgeInsets.zero, constraints: const BoxConstraints()),

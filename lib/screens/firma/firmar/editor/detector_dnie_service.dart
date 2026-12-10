@@ -30,7 +30,7 @@ class DetectorDnieService {
 	void Function(bool disponible)? onCambioHardware;
 
 	DetectorDnieService({
-		Duration intervalo = const Duration(seconds: 2),
+		Duration intervalo = const Duration(seconds: 3),
 	}) : _intervalo = intervalo;
 
 	/// Inicia la detección periódica del DNIe.
