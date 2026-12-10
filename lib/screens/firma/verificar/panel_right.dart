@@ -205,76 +205,81 @@ class VerifyRightPanel extends StatelessWidget {
 			);
 		}
 
-		final primera = firmas.first as Map;
+		final firmantes = firmas.whereType<Map>().where((f) => f['error'] == null).toList();
 		return Center(
-			child: Container(
-				padding: const EdgeInsets.all(32),
-				decoration: BoxDecoration(
-					color: context.surfaceWhite,
-					borderRadius: BorderRadius.circular(context.radiusLg),
-					boxShadow: AppTheme.shadowMd,
-					border: Border.all(
-						color: Colors.green.withValues(alpha: 0.3),
-						width: 1,
+			child: SingleChildScrollView(
+				child: Container(
+					padding: const EdgeInsets.all(32),
+					decoration: BoxDecoration(
+						color: context.surfaceWhite,
+						borderRadius: BorderRadius.circular(context.radiusLg),
+						boxShadow: AppTheme.shadowMd,
+						border: Border.all(
+							color: Colors.green.withValues(alpha: 0.3),
+							width: 1,
+						),
 					),
-				),
-				child: Column(
-					mainAxisSize: MainAxisSize.min,
-					children: [
-						Container(
-							padding: const EdgeInsets.all(24),
-							decoration: BoxDecoration(
-								color: Colors.green.withValues(alpha: 0.1),
-								shape: BoxShape.circle,
+					child: Column(
+						mainAxisSize: MainAxisSize.min,
+						children: [
+							Container(
+								padding: const EdgeInsets.all(24),
+								decoration: BoxDecoration(
+									color: Colors.green.withValues(alpha: 0.1),
+									shape: BoxShape.circle,
+								),
+								child: const Icon(
+									Icons.check_circle_outline_rounded,
+									size: 64,
+									color: Colors.green,
+								),
 							),
-							child: const Icon(
-								Icons.check_circle_outline_rounded,
-								size: 64,
-								color: Colors.green,
+							const SizedBox(height: 24),
+							Text(
+								'Documento verificado',
+								style: TextStyle(
+									fontSize: 22,
+									fontWeight: FontWeight.w700,
+									color: context.textDark,
+								),
 							),
-						),
-						const SizedBox(height: 24),
-						Text(
-							'Documento verificado',
-							style: TextStyle(
-								fontSize: 22,
-								fontWeight: FontWeight.w700,
-								color: context.textDark,
-							),
-						),
-						const SizedBox(height: 24),
-						Container(
-							width: double.infinity,
-							padding: const EdgeInsets.all(16),
-							decoration: BoxDecoration(
-								color: context.surfaceGrey,
-								borderRadius: BorderRadius.circular(context.radiusMd),
-							),
-							child: Column(
-								crossAxisAlignment: CrossAxisAlignment.start,
-								children: [
-									Text(
-										'Firmante',
-										style: TextStyle(
-											fontSize: 13,
-											fontWeight: FontWeight.w600,
-											color: context.textGrey,
-										),
+							const SizedBox(height: 24),
+							for (var i = 0; i < firmantes.length; i++) ...[
+								if (i > 0) const SizedBox(height: 12),
+								Container(
+									width: double.infinity,
+									padding: const EdgeInsets.all(16),
+									decoration: BoxDecoration(
+										color: context.surfaceGrey,
+										borderRadius: BorderRadius.circular(context.radiusMd),
 									),
-									const SizedBox(height: 4),
-									Text(
-										'${primera['firmante']}',
-										style: TextStyle(
-											fontSize: 16,
-											fontWeight: FontWeight.w600,
-											color: context.textDark,
-										),
+									child: Column(
+										crossAxisAlignment: CrossAxisAlignment.start,
+										children: [
+											Text(
+												firmantes.length == 1 ? 'Firmante' : 'Firmante ${i + 1}',
+												style: TextStyle(
+													fontSize: 13,
+													fontWeight: FontWeight.w600,
+													color: context.textGrey,
+												),
+											),
+											const SizedBox(height: 4),
+											Text(
+												firmantes[i]['firmante']?.toString() ?? 'Firmante desconocido',
+												style: TextStyle(
+													fontSize: 16,
+													fontWeight: FontWeight.w600,
+													color: context.textDark,
+												),
+											),
+										],
 									),
-								],
-							),
-						),
-						botonReiniciar, // <-- Agregado aquí
-					],
+								),
+							],
+							botonReiniciar, 
+						],
+					),
 				),
 			),
 		);
