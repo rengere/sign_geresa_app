@@ -33,6 +33,13 @@ class DetectorDnieService {
 		Duration intervalo = const Duration(seconds: 3),
 	}) : _intervalo = intervalo;
 
+	// Coordinación exclusiva de la búsqueda manual.
+	bool get consultaPendiente => _verificando;
+
+	void registrarLecturaManualCorrecta() {
+		if (_activo && _pausado) _ultimoEstado = true;
+	}
+
 	/// Inicia la detección periódica del DNIe.
 	void iniciar() {
 		if (_activo) return;

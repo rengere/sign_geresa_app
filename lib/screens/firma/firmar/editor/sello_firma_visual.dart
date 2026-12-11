@@ -17,6 +17,9 @@ class SelloFirmaVisual extends StatelessWidget {
 	final double anchoFirma;
 	final double altoFirma;
 	final double ladoImagen;
+	final VoidCallback? onBusquedaManual;
+	final bool buscandoManual;
+	final bool cancelandoManual;
 
 	const SelloFirmaVisual({
 		super.key,
@@ -33,6 +36,9 @@ class SelloFirmaVisual extends StatelessWidget {
 		required this.anchoFirma,
 		required this.altoFirma,
 		required this.ladoImagen,
+		this.onBusquedaManual,
+		this.buscandoManual = false,
+		this.cancelandoManual = false,
 	});
 
 	String _motivoVbParaSello() {
@@ -143,7 +149,42 @@ class SelloFirmaVisual extends StatelessWidget {
 							_imagenFirma(),
 							const SizedBox(width: 8),
 							Expanded(
-								child: Text(
+								child: (!hardwareDisponible || buscandoManual) && onBusquedaManual != null ? Column(
+									mainAxisSize: MainAxisSize.min,
+									crossAxisAlignment: CrossAxisAlignment.start,
+									children: [
+										Row(
+											crossAxisAlignment: CrossAxisAlignment.center,
+											children: [
+												Expanded(
+													child: Column(
+														mainAxisSize: MainAxisSize.min,
+														crossAxisAlignment: CrossAxisAlignment.start,
+														children: [
+															Text(cancelandoManual ? 'Cancelando búsqueda...' : (buscandoManual ? 'Buscando DNIe...' : 'No se encontraron datos'), style: estiloNormal.copyWith(fontSize: ConfigSelloFirma.fuenteNormal * 1.3, fontWeight: FontWeight.w600)),
+															const SizedBox(height: 3),
+															Text(buscandoManual || cancelandoManual ? 'Esperando lectura del certificado' : 'Espere la actualización automática o inicie la búsqueda manual.', style: estiloNormal.copyWith(fontSize: ConfigSelloFirma.fuenteNormal * 1.15)),
+														],
+													),
+												),
+												const SizedBox(width: 4),
+												IconButton.outlined(
+													tooltip: buscandoManual || cancelandoManual ? 'Cancelar búsqueda' : 'Iniciar búsqueda manual',
+													onPressed: cancelandoManual ? null : onBusquedaManual,
+													icon: Icon(buscandoManual || cancelandoManual ? Icons.close_rounded : Icons.refresh_rounded),
+													iconSize: 16,
+													style: IconButton.styleFrom(
+														foregroundColor: ConfigSelloFirma.colorTextoPlaceholder,
+														side: BorderSide(color: ConfigSelloFirma.colorTextoPlaceholder),
+														minimumSize: const Size(26, 26),
+														padding: const EdgeInsets.all(4),
+														tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+													),
+												),
+											],
+										),
+									],
+								) : Text(
 									lineas.join('\n'),
 									style: estiloNormal.copyWith(fontFamily: 'Arial', fontWeight: FontWeight.normal, letterSpacing: 0, wordSpacing: 0, inherit: false),
 									textScaler: TextScaler.noScaling,

@@ -425,7 +425,9 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 				? motivoVbActivo
 				: (_motivosVbDisponibles.isNotEmpty ? _motivosVbDisponibles.first : 'Visto bueno');
 		}
-		_detector.onCambioHardware = _alCambiarHardware;
+		_detector.onCambioHardware = (disponible) {
+			_lecturaAutomatica = _alCambiarHardware(disponible);
+		};
 		_detector.iniciar();
 		_verificarSiFirmado();
 	}
@@ -438,6 +440,61 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 		_paginaCtrl.dispose();
 		_correlativoCtrl.dispose();
 		super.dispose();
+	}
+
+	Future<void>? _lecturaAutomatica;
+	bool _buscandoManual = false;
+	bool _finalizandoManual = false;
+	bool _cancelarManual = false;
+
+	Future<void> _alternarBusquedaManual() async {
+		if (_buscandoManual) {
+			setState(() {
+				_cancelarManual = true;
+				_finalizandoManual = true;
+			});
+			return;
+		}
+		if (_finalizandoManual || _procesando || !mounted) return;
+		setState(() {
+			_buscandoManual = true;
+			_cancelarManual = false;
+		});
+		_detector.pausar();
+		try {
+			while (mounted && _detector.consultaPendiente) {
+				await Future<void>.delayed(const Duration(milliseconds: 100));
+			}
+			await _lecturaAutomatica;
+			while (mounted && !_cancelarManual) {
+				try {
+					final titular = await ApiService().obtenerTitular();
+					if (!mounted || _cancelarManual) break;
+					if (titular.nombre.trim().isEmpty || titular.nombre == 'Desconocido' || titular.dni == '00000000' || titular.dni.trim().isEmpty) {
+						throw StateError('Datos del titular incompletos');
+					}
+					_detector.registrarLecturaManualCorrecta();
+					setState(() {
+						_hardwareDisponible = true;
+						_nombreFirmante = titular.nombre;
+						_dniFirmante = titular.dni;
+					});
+					break;
+				} catch (e) {
+					debugPrint('[DNIe manual] $e');
+					if (!mounted || _cancelarManual) break;
+					await Future<void>.delayed(const Duration(seconds: 1));
+				}
+			}
+		} finally {
+			if (mounted) {
+				setState(() {
+					_buscandoManual = false;
+					_finalizandoManual = false;
+				});
+				_detector.reanudar();
+			}
+		}
 	}
 
 	Future<void> _alCambiarHardware(bool disponible) async {
@@ -925,7 +982,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 			ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No se pudo preparar el enlace de anexos. Vuelve a presionar el botón de nube.')));
 			return;
 		}
-		if (!_esModoVistoBueno && !_hardwareDisponible) return;
+		if (_buscandoManual || (!_esModoVistoBueno && !_hardwareDisponible)) return;
 		if (_urlAnexos != null && _posicionQr == null) {
 			ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Debes arrastrar el QR de anexos al documento antes de firmar.')));
 			return;
@@ -1291,6 +1348,9 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 																							child: SelloFirmaVisual(
 																								esModoVistoBueno: _esModoVistoBueno,
 																								hardwareDisponible: _hardwareDisponible,
+																								buscandoManual: _buscandoManual,
+																								cancelandoManual: _finalizandoManual,
+																								onBusquedaManual: _procesando ? null : _alternarBusquedaManual,
 																								nombreFirmante: _nombreFirmante,
 																								dniFirmante: _dniFirmante,
 																								cargoSeleccionado: _cargoSeleccionado ?? '',
@@ -1846,7 +1906,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 										mainAxisSize: MainAxisSize.min,
 										children: [
 											ElevatedButton(
-												onPressed: (_tamanos.isEmpty || _procesando || _bloqueoWord || _wordDesactualizado || _actualizandoWord || _cargandoAnexos || _reinicioPendiente || (_esModoVistoBueno ? !_hayVb : _posicionPorcentual == null) || (!_esModoVistoBueno && !_hardwareDisponible) || ((_sesionAnexos != null || _anexosPendientes.isNotEmpty) && _urlAnexos == null) || (_urlAnexos != null && _posicionQr == null)) ? null : _confirmar,
+												onPressed: (_buscandoManual || _tamanos.isEmpty || _procesando || _bloqueoWord || _wordDesactualizado || _actualizandoWord || _cargandoAnexos || _reinicioPendiente || (_esModoVistoBueno ? !_hayVb : _posicionPorcentual == null) || (!_esModoVistoBueno && !_hardwareDisponible) || ((_sesionAnexos != null || _anexosPendientes.isNotEmpty) && _urlAnexos == null) || (_urlAnexos != null && _posicionQr == null)) ? null : _confirmar,
 												style: ElevatedButton.styleFrom(backgroundColor: context.primaryPurple, foregroundColor: Colors.white, elevation: 0, minimumSize: const Size.fromHeight(56), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(context.radiusPill))),
 												child: _procesando
 														? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
