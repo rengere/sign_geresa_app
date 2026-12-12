@@ -25,6 +25,21 @@ jobs:
             exit 1
           }
 
+      - name: Preparar unzip en Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          choco install unzip -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "No se pudo instalar unzip" }
+          $bin = Join-Path $env:ChocolateyInstall 'bin'
+          Add-Content -Path $env:GITHUB_PATH -Value $bin -Encoding utf8
+
+      - name: Verificar unzip en Bash
+        shell: bash
+        run: |
+          command -v unzip
+          unzip -v
+
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
