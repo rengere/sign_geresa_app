@@ -226,8 +226,8 @@ try {
 			}
 		}
 	}
-	Start-Process -FilePath $plan.exe -WorkingDirectory $base
-	'Actualizacion aplicada. Respaldos conservados.' | Add-Content -LiteralPath $log
+	$reiniciado = Start-Process -FilePath $plan.exe -WorkingDirectory $base -PassThru
+	'Actualizacion aplicada. Verificando reinicio.' | Add-Content -LiteralPath $log
 } catch {
 	$_ | Out-String | Add-Content -LiteralPath $log
 	$restaurado = $true
@@ -243,5 +243,51 @@ try {
 	[void][System.Windows.Forms.MessageBox]::Show("No se pudo actualizar. Registro: $log",'Firma GERESA')
 	exit 1
 }
+
+# La limpieza queda fuera del bloque de instalacion y restauracion.
+# Si falla, no se revierte una actualizacion aplicada.
+try {
+	$limiteReinicio = (Get-Date).AddSeconds(60)
+	$estableDesde = $null
+	$confirmado = $false
+	while ((Get-Date) -lt $limiteReinicio) {
+		$reiniciado.Refresh()
+		if ($reiniciado.HasExited) { break }
+		if ($reiniciado.MainWindowHandle -ne [IntPtr]::Zero -and $reiniciado.Responding) {
+			if ($null -eq $estableDesde) { $estableDesde = Get-Date }
+			if (((Get-Date) - $estableDesde).TotalSeconds -ge 10) { $confirmado = $true; break }
+		} else { $estableDesde = $null }
+		Start-Sleep -Milliseconds 500
+	}
+	if (!$confirmado) { throw 'Reinicio no confirmado; se conservan los respaldos.' }
+	'Reinicio confirmado. Programando limpieza.' | Add-Content -LiteralPath $log
+	# Ejecutar desde fuera de la carpeta temporal y esperar al instalador.
+	$limpieza = @'
+$ErrorActionPreference = 'Stop'
+$carpeta = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__CARPETA__'))
+$base = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__BASE__'))
+$carpeta = [IO.Path]::GetFullPath($carpeta)
+$base = [IO.Path]::GetFullPath($base).TrimEnd('\')
+if ([IO.Path]::GetDirectoryName($carpeta) -ne $base -or [IO.Path]::GetFileName($carpeta) -notmatch '^\.geresa-update-[a-zA-Z0-9]+$') { exit 1 }
+$instalador = Get-Process -Id __PID__ -ErrorAction SilentlyContinue
+if ($instalador) { if (!$instalador.WaitForExit(60000)) { exit 1 } }
+for ($i = 0; $i -lt 30; $i++) {
+	try {
+		if (!(Test-Path -LiteralPath $carpeta)) { exit 0 }
+		$item = Get-Item -LiteralPath $carpeta -Force
+		if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { exit 1 }
+		Remove-Item -LiteralPath $carpeta -Recurse -Force -ErrorAction Stop
+		exit 0
+	} catch { Start-Sleep -Seconds 2 }
+}
+exit 1
+'@
+	$limpieza = $limpieza.Replace('__CARPETA__', [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($PSScriptRoot))).Replace('__BASE__', [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($base))).Replace('__PID__', [string]$PID)
+	$codificado = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($limpieza))
+	Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList ('-NoProfile -NonInteractive -EncodedCommand ' + $codificado) -WorkingDirectory $base -WindowStyle Hidden
+} catch {
+	try { ('Limpieza omitida: ' + $_.Exception.Message) | Add-Content -LiteralPath $log } catch {}
+}
+
 ''';
 }
