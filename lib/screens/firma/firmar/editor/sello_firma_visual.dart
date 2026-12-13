@@ -149,7 +149,7 @@ class SelloFirmaVisual extends StatelessWidget {
 							_imagenFirma(),
 							const SizedBox(width: 8),
 							Expanded(
-								child: (!hardwareDisponible || buscandoManual) && onBusquedaManual != null ? Column(
+								child: (!hardwareDisponible || buscandoManual || cancelandoManual) ? Column(
 									mainAxisSize: MainAxisSize.min,
 									crossAxisAlignment: CrossAxisAlignment.start,
 									children: [
@@ -167,20 +167,22 @@ class SelloFirmaVisual extends StatelessWidget {
 														],
 													),
 												),
-												const SizedBox(width: 4),
-												IconButton.outlined(
-													tooltip: buscandoManual || cancelandoManual ? 'Cancelar búsqueda' : 'Iniciar búsqueda manual',
-													onPressed: cancelandoManual ? null : onBusquedaManual,
-													icon: Icon(buscandoManual || cancelandoManual ? Icons.close_rounded : Icons.refresh_rounded),
-													iconSize: 16,
-													style: IconButton.styleFrom(
-														foregroundColor: ConfigSelloFirma.colorTextoPlaceholder,
-														side: BorderSide(color: ConfigSelloFirma.colorTextoPlaceholder),
-														minimumSize: const Size(26, 26),
-														padding: const EdgeInsets.all(4),
-														tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+												if (onBusquedaManual != null) ...[
+													const SizedBox(width: 4),
+													IconButton.outlined(
+														tooltip: buscandoManual || cancelandoManual ? 'Cancelar búsqueda' : 'Iniciar búsqueda manual',
+														onPressed: cancelandoManual ? null : onBusquedaManual,
+														icon: Icon(buscandoManual || cancelandoManual ? Icons.close_rounded : Icons.refresh_rounded),
+														iconSize: 16,
+														style: IconButton.styleFrom(
+															foregroundColor: ConfigSelloFirma.colorTextoPlaceholder,
+															side: BorderSide(color: ConfigSelloFirma.colorTextoPlaceholder),
+															minimumSize: const Size(26, 26),
+															padding: const EdgeInsets.all(4),
+															tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+														),
 													),
-												),
+												],
 											],
 										),
 									],

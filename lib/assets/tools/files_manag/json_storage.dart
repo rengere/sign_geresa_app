@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:firmador_geresa/assets/tools/files_manag/file_route.dart';
+import 'package:firmador_geresa/services/log_service.dart';
 
 
 class JsonStorage {
@@ -19,18 +20,23 @@ class JsonStorage {
 	// INICIALIZACIÓN: Crea la carpeta y el archivo si no existen
 	// ─────────────────────────────────────────────
 	static Future<void> init() async {
-		final folder = Directory(_folderPath);
-		if (!await folder.exists()) {
-			await folder.create(recursive: true);
-		}
+		try {
+			final folder = Directory(_folderPath);
+			if (!await folder.exists()) {
+				await folder.create(recursive: true);
+			}
 
-		final file = File(_filePath);
-		if (!await file.exists()) {
-			await file.writeAsString(jsonEncode({}));
-		}
+			final file = File(_filePath);
+			if (!await file.exists()) {
+				await file.writeAsString(jsonEncode({}));
+			}
 
-		// Cargamos los datos en memoria
-		_cache = await _readFile();
+			// Cargamos los datos en memoria
+			_cache = await _readFile();
+		} catch (e, stack) {
+			LogService.registrar(LogOrigen.jsonInicializacion, e, stack);
+			rethrow;
+		}
 	}
 
 	// ─────────────────────────────────────────────
@@ -45,7 +51,8 @@ class JsonStorage {
 			if (content.trim().isEmpty) return {};
 			
 			return jsonDecode(content) as Map<String, dynamic>;
-		} catch (e) {
+		} catch (e, stack) {
+			LogService.registrar(LogOrigen.jsonLectura, e, stack);
 			return {};
 		}
 	}
@@ -54,9 +61,14 @@ class JsonStorage {
 	// GUARDAR el archivo en el disco
 	// ─────────────────────────────────────────────
 	static Future<void> _writeFile(Map<String, dynamic> data) async {
-		final file = File(_filePath);
-		await file.writeAsString(jsonEncode(data));
-		_cache = data; // Actualizamos la caché
+		try {
+			final file = File(_filePath);
+			await file.writeAsString(jsonEncode(data));
+			_cache = data; // Actualizamos la caché
+		} catch (e, stack) {
+			LogService.registrar(LogOrigen.jsonEscritura, e, stack);
+			rethrow;
+		}
 	}
 
 	// ─────────────────────────────────────────────
@@ -65,11 +77,16 @@ class JsonStorage {
 
 	/// Crea la propiedad solo si no existe; conserva incluso valores vacíos.
 	static Future<void> crearStringSiNoExiste(String key, String value) async {
-		// Lectura estricta: no sobrescribir un JSON dañado.
-		final contenido = await File(_filePath).readAsString();
-		final datos = jsonDecode(contenido) as Map<String, dynamic>;
-		if (datos.containsKey(key)) return;
-		await setString(key, value);
+		try {
+			// Lectura estricta: no sobrescribir un JSON dañado.
+			final contenido = await File(_filePath).readAsString();
+			final datos = jsonDecode(contenido) as Map<String, dynamic>;
+			if (datos.containsKey(key)) return;
+			await setString(key, value);
+		} catch (e, stack) {
+			LogService.registrar(LogOrigen.jsonLectura, e, stack);
+			rethrow;
+		}
 	}
 
 	/// Guarda un String

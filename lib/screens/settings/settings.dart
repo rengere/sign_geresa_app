@@ -1,3 +1,4 @@
+import 'package:firmador_geresa/screens/settings/diagnostico/diagnostico.dart';
 import 'package:firmador_geresa/screens/settings/acerca_de/acerca_de.dart';
 import 'package:firmador_geresa/screens/settings/firma_geresa.dart';
 import 'package:firmador_geresa/screens/settings/general/general_sgts.dart';
@@ -38,10 +39,18 @@ class Settings extends StatelessWidget {
 				),
 
 				SettingsTabItem(
+					title: 'Diagnóstico',
+					icon: Icons.monitor_heart_outlined,
+					screen: Diagnostico(),
+				),
+
+				SettingsTabItem(
 					title: 'Acerca de',
 					icon: Icons.info_outline,
 					screen: AcercaDe(),
 				),
+
+
 
 
 
