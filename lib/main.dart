@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:firmador_geresa/services/conversor_service.dart';
 import 'package:firmador_geresa/assets/theme/app_theme.dart';
+import 'package:firmador_geresa/assets/theme/window_config.dart';
 import 'package:firmador_geresa/assets/tools/files_manag/json_storage.dart';
 import 'package:firmador_geresa/screens/nav/navi_bar.dart';
 import 'package:firmador_geresa/services/signer_service.dart';
@@ -17,6 +18,7 @@ void main() async {
 
 	// Necesario para que onWindowClose (abajo) funcione: es lo que
 	await windowManager.ensureInitialized();
+	await WindowConfig.inicializar();
 	await windowManager.setPreventClose(true);
 
 	// Inicializar JSON Storage
