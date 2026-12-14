@@ -7,6 +7,7 @@ import 'package:firmador_geresa/assets/tools/files_manag/json_storage.dart';
 import 'package:firmador_geresa/screens/nav/navi_bar.dart';
 import 'package:firmador_geresa/services/signer_service.dart';
 import 'package:firmador_geresa/services/log_service.dart';
+import 'package:firmador_geresa/screens/inicio/carga_inicio.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -28,7 +29,38 @@ void main() async {
 		await JsonStorage.init();
 		await ConversorService.instancia.inicializar();
 
-		// Iniciar la API de Java en segundo plano
+		// Mostrar la interfaz antes de iniciar el módulo criptográfico.
+		runApp(const ProviderScope(child: FirmadorApp()));
+	} catch (e, stack) {
+		LogService.registrar(LogOrigen.inicio, e, stack, nivel: LogNivel.fatal);
+		rethrow;
+	}
+}
+
+class FirmadorApp extends StatefulWidget {
+	const FirmadorApp({super.key});
+
+	@override
+	State<FirmadorApp> createState() => _FirmadorAppState();
+}
+
+class _FirmadorAppState extends State<FirmadorApp> with WidgetsBindingObserver, WindowListener {
+	bool _cerrando = false;
+	bool _cargando = true;
+	String? _errorInicio;
+	Future<void>? _inicioApi;
+	@override
+	void initState() {
+		super.initState();
+		WidgetsBinding.instance.addObserver(this);
+		windowManager.addListener(this);
+		WidgetsBinding.instance.addPostFrameCallback((_) {
+			if (!mounted || _cerrando) return;
+			_inicioApi = _iniciarApi();
+		});
+	}
+
+	Future<void> _iniciarApi() async {
 		String? errorInicio;
 		try {
 			await SignerService.start();
@@ -37,30 +69,11 @@ void main() async {
 			errorInicio = e.toString();
 			debugPrint('[Inicio] $e');
 		}
-
-		// Iniciar la app
-		runApp(ProviderScope(child: FirmadorApp(errorInicio: errorInicio)));
-	} catch (e, stack) {
-		LogService.registrar(LogOrigen.inicio, e, stack, nivel: LogNivel.fatal);
-		rethrow;
-	}
-}
-
-class FirmadorApp extends StatefulWidget {
-	final String? errorInicio;
-	const FirmadorApp({super.key, this.errorInicio});
-
-	@override
-	State<FirmadorApp> createState() => _FirmadorAppState();
-}
-
-class _FirmadorAppState extends State<FirmadorApp> with WidgetsBindingObserver, WindowListener {
-	bool _cerrando = false;
-	@override
-	void initState() {
-		super.initState();
-		WidgetsBinding.instance.addObserver(this);
-		windowManager.addListener(this);
+		if (!mounted || _cerrando) return;
+		setState(() {
+			_errorInicio = errorInicio;
+			_cargando = false;
+		});
 	}
 
 	@override
@@ -86,6 +99,8 @@ class _FirmadorAppState extends State<FirmadorApp> with WidgetsBindingObserver, 
 		if (_cerrando) return;
 		_cerrando = true;
 		try {
+			// Evitar que el inicio de Java se cruce con su cierre.
+			await _inicioApi;
 			await SignerService.stop();
 		} catch (e, stack) {
 			LogService.registrar(LogOrigen.cierreApi, e, stack);
@@ -114,7 +129,9 @@ class _FirmadorAppState extends State<FirmadorApp> with WidgetsBindingObserver, 
 			],
 			supportedLocales: const [Locale('es')],
 			locale: const Locale('es'),
-			home: widget.errorInicio == null
+			home: _cargando
+				? const CargaInicio()
+				: _errorInicio == null
 				? const NaviBar()
 				: Scaffold(
 					appBar: AppBar(title: const Text('Firmador GERESA Cusco')),
@@ -123,7 +140,7 @@ class _FirmadorAppState extends State<FirmadorApp> with WidgetsBindingObserver, 
 						child: Column(mainAxisSize: MainAxisSize.min, children: [
 							const Text('No se pudo iniciar la API de firma.'),
 							const SizedBox(height: 12),
-							SelectableText(widget.errorInicio!),
+							SelectableText(_errorInicio!),
 							const SizedBox(height: 16),
 							ElevatedButton(onPressed: onWindowClose, child: const Text('Cerrar')),
 						]),
@@ -133,4 +150,4 @@ class _FirmadorAppState extends State<FirmadorApp> with WidgetsBindingObserver, 
 	}
 }
 
-// try up
+

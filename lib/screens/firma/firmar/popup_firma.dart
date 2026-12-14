@@ -7,6 +7,7 @@ import 'package:firmador_geresa/assets/theme/app_theme.dart';
 import 'package:firmador_geresa/assets/tools/files_manag/json_storage.dart'; 
 import '../../../services/api_service.dart';
 import 'package:firmador_geresa/services/anexos_service.dart';
+import 'package:firmador_geresa/services/log_service.dart';
 
 enum _EstadoDialogoFirma { confirmarVb, pin, cargando, exito, error }
 
@@ -216,6 +217,17 @@ class _PopupFirmaState extends State<PopupFirma> {
 
 			await File(rutaFinal).writeAsBytes(_pdfFirmado!);
 			if (widget.hashNotasOrigen != null) await NotasService.vincularVersion(widget.hashNotasOrigen!, NotasService.hashBytes(_pdfFirmado!), rutaFinal, 'no_registrado');
+			// Abrir exclusivamente la copia guardada manualmente.
+			try {
+				final resultado = await Process.run('powershell.exe', [
+					'-NoProfile', '-NonInteractive', '-Command',
+					r"$ErrorActionPreference = 'Stop'; Start-Process -FilePath $env:GERESA_DOCUMENTO_GUARDADO",
+				], environment: {'GERESA_DOCUMENTO_GUARDADO': rutaFinal});
+				if (resultado.exitCode != 0) throw StateError('No se pudo abrir el documento guardado.');
+			} catch (e, stack) {
+				LogService.registrar(LogOrigen.abrirDocumentoGuardado, e, stack);
+				if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('El documento se guardó correctamente, pero no se pudo abrir automáticamente.')));
+			}
 			if (mounted) Navigator.of(context).pop(true);
 		} catch (e) {
 			if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('No se pudo guardar: $e')));
