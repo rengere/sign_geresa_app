@@ -7,7 +7,7 @@ import 'package:firmador_geresa/assets/tools/files_manag/file_route.dart';
 
 enum LogNivel { warn, error, fatal }
 
-enum LogOrigen { flutter, dart, inicio, inicioApi, cierreApi, cierreVentana, jsonLectura, jsonEscritura, jsonInicializacion, abrirDocumentoGuardado }
+enum LogOrigen { flutter, dart, inicio, inicioApi, cierreApi, cierreVentana, jsonLectura, jsonEscritura, jsonInicializacion, abrirDocumentoGuardado, selectorCarpetas, configuracion }
 
 class LogService {
 	LogService._();

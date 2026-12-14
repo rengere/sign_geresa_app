@@ -1,4 +1,6 @@
-import 'package:file_selector/file_selector.dart';
+import 'dart:async';
+import 'package:firmador_geresa/services/folder_picker_service.dart';
+import 'package:firmador_geresa/services/log_service.dart';
 import 'package:firmador_geresa/assets/theme/app_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,7 +9,7 @@ class InputEditable extends StatefulWidget {
 	final String? label;
 	final String initialValue;
 	final String? hintText;
-	final ValueChanged<String> onSave;
+	final FutureOr<void> Function(String) onSave;
 
 	final bool isFolderPath;
 
@@ -33,6 +35,7 @@ class InputEditable extends StatefulWidget {
 class _InputEditableState extends State<InputEditable> {
 	late TextEditingController _controller;
 	bool _isEditing = false;
+	bool _ocupado = false;
 
 	@override
 	void initState() {
@@ -67,19 +70,36 @@ class _InputEditableState extends State<InputEditable> {
 		});
 	}
 
-	void _saveEditing() {
-		setState(() {
-			_isEditing = false;
-		});
-		widget.onSave(_controller.text);
+	Future<void> _saveEditing() async {
+		if (_ocupado) return;
+		setState(() => _ocupado = true);
+		try {
+			await widget.onSave(_controller.text);
+			if (!mounted) return;
+			setState(() => _isEditing = false);
+		} catch (e, stack) {
+			LogService.registrar(LogOrigen.configuracion, e, stack);
+			if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+				const SnackBar(content: Text('No se pudo guardar la configuración.')),
+			);
+		} finally {
+			if (mounted) setState(() => _ocupado = false);
+		}
 	}
 
 	Future<void> _seleccionarCarpeta() async {
-		final ruta = await getDirectoryPath();
-		if (ruta != null) {
-			setState(() {
-				_controller.text = ruta;
-			});
+		if (_ocupado) return;
+		setState(() => _ocupado = true);
+		try {
+			final ruta = await FolderPickerService.seleccionar();
+			if (!mounted || !_isEditing || ruta == null) return;
+			setState(() => _controller.text = ruta);
+		} catch (_) {
+			if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+				const SnackBar(content: Text('No se pudo abrir el selector de carpetas.')),
+			);
+		} finally {
+			if (mounted) setState(() => _ocupado = false);
 		}
 	}
 
@@ -109,7 +129,7 @@ class _InputEditableState extends State<InputEditable> {
 								cursor: _isEditing ? SystemMouseCursors.text : SystemMouseCursors.basic,
 								child: TextField(
 									controller: _controller,
-									readOnly: !_isEditing,
+									readOnly: !_isEditing || _ocupado,
 									canRequestFocus: _isEditing,
 									showCursor: _isEditing,
 									maxLength: widget.maxLength,
@@ -157,7 +177,7 @@ class _InputEditableState extends State<InputEditable> {
 						if (_isEditing) ...[
 							if (widget.isFolderPath) ...[
 								IconButton(
-									onPressed: _seleccionarCarpeta,
+									onPressed: _ocupado ? null : _seleccionarCarpeta,
 									icon: const Icon(Icons.folder_open_rounded),
 									tooltip: 'Seleccionar carpeta',
 									color: context.textDark,
@@ -171,7 +191,7 @@ class _InputEditableState extends State<InputEditable> {
 							],
 
 							IconButton(
-								onPressed: _cancelEditing,
+								onPressed: _ocupado ? null : _cancelEditing,
 								icon: const Icon(Icons.close_rounded),
 								tooltip: 'Cancelar',
 								color: context.errorRed,
@@ -182,7 +202,7 @@ class _InputEditableState extends State<InputEditable> {
 							),
 							const SizedBox(width: 8),
 							IconButton(
-								onPressed: _saveEditing,
+								onPressed: _ocupado ? null : _saveEditing,
 								icon: const Icon(Icons.check_rounded),
 								tooltip: 'Guardar',
 								color: context.primaryPurpleLight,

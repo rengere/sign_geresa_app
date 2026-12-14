@@ -1,4 +1,5 @@
-import 'package:file_picker/file_picker.dart';
+import 'package:firmador_geresa/services/folder_picker_service.dart';
+import 'package:firmador_geresa/services/log_service.dart';
 import 'package:firmador_geresa/assets/theme/app_theme.dart';
 import 'package:firmador_geresa/assets/tools/files_manag/json_storage.dart';
 import 'package:firmador_geresa/widgets/forms/input_editable.dart';
@@ -12,6 +13,7 @@ class NextcloudStgs extends StatefulWidget {
 }
 
 class _NextcloudStgsState extends State<NextcloudStgs> {
+	bool _guardando = false;
 	final ScrollController _rutasScrollController = ScrollController();
 
 	@override
@@ -47,10 +49,10 @@ class _NextcloudStgsState extends State<NextcloudStgs> {
 	// POPUP PARA AGREGAR / EDITAR RUTA
 	// ==========================================
 	Future<void> _mostrarPopupRuta({int? index}) async {
+		if (_guardando) return;
 		final esEdicion = index != null;
-		final TextEditingController ctrlRuta = TextEditingController(
-			text: esEdicion ? _rutasAlternativas[index]['ruta'] : ''
-		);
+		String rutaSeleccionada = esEdicion ? _rutasAlternativas[index]['ruta'] : '';
+		bool seleccionando = false;
 		bool checkProyectados = esEdicion ? _rutasAlternativas[index]['proyectados'] : false;
 		bool checkFirmados = esEdicion ? _rutasAlternativas[index]['firmados'] : false;
 
@@ -72,11 +74,9 @@ class _NextcloudStgsState extends State<NextcloudStgs> {
 										Row(
 											children: [
 												Expanded(
-													child: TextField(
-														controller: ctrlRuta,
-														readOnly: true, // Solo lectura, se llena con el filepicker
-														decoration: InputDecoration(
-															hintText: 'Selecciona una carpeta...',
+													child: InputDecorator(
+																																										decoration: InputDecoration(
+															
 															filled: true,
 															fillColor: ctx.surfaceGrey,
 															contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
@@ -85,17 +85,20 @@ class _NextcloudStgsState extends State<NextcloudStgs> {
 																borderSide: BorderSide(color: ctx.borderColor),
 															),
 														),
+														child: Text(rutaSeleccionada.isEmpty ? 'Selecciona una carpeta...' : rutaSeleccionada, overflow: TextOverflow.ellipsis),
 													),
 												),
 												const SizedBox(width: 12),
 												IconButton(
-													onPressed: () async {
-														// AQUÍ SÍ ABRE EL EXPLORADOR REAL DE WINDOWS
-														final ruta = await FilePicker.platform.getDirectoryPath(
-															dialogTitle: 'Selecciona la carpeta',
-														);
-														if (ruta != null) {
-															setStateDialog(() => ctrlRuta.text = ruta);
+													onPressed: seleccionando ? null : () async {
+														setStateDialog(() => seleccionando = true);
+														try {
+															final ruta = await FolderPickerService.seleccionar();
+															if (context.mounted && ruta != null) setStateDialog(() => rutaSeleccionada = ruta);
+														} catch (_) {
+															if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No se pudo abrir el selector de carpetas.')));
+														} finally {
+															if (context.mounted) setStateDialog(() => seleccionando = false);
 														}
 													},
 													icon: const Icon(Icons.folder_open_rounded),
@@ -138,12 +141,12 @@ class _NextcloudStgsState extends State<NextcloudStgs> {
 							),
 							actions: [
 								TextButton(
-									onPressed: () => Navigator.pop(ctx, false),
+									onPressed: seleccionando ? null : () => Navigator.pop(ctx, false),
 									child: Text('Cancelar', style: TextStyle(color: ctx.textGrey)),
 								),
 								ElevatedButton(
-									onPressed: () {
-										if (ctrlRuta.text.trim().isNotEmpty) {
+									onPressed: seleccionando ? null : () {
+										if (rutaSeleccionada.trim().isNotEmpty) {
 											Navigator.pop(ctx, true);
 										}
 									},
@@ -158,29 +161,22 @@ class _NextcloudStgsState extends State<NextcloudStgs> {
 		);
 
 		// Si el usuario presionó Añadir/Guardar
-		if (result == true && ctrlRuta.text.trim().isNotEmpty) {
-			setState(() {
-				final nuevaRuta = {
-					'ruta': ctrlRuta.text.trim(),
-					'proyectados': checkProyectados,
-					'firmados': checkFirmados,
-				};
-
-				if (esEdicion) {
-					_rutasAlternativas[index] = nuevaRuta;
-				} else {
-					_rutasAlternativas.add(nuevaRuta);
-				}
-			});
-			// Guardar en JSON
-			await JsonStorage.setJson(_keyRutasAlt, _rutasAlternativas);
+		if (!mounted || result != true || rutaSeleccionada.trim().isEmpty) return;
+		final nuevas = List<Map<String, dynamic>>.of(_rutasAlternativas);
+		final nuevaRuta = {'ruta': rutaSeleccionada.trim(), 'proyectados': checkProyectados, 'firmados': checkFirmados};
+		if (esEdicion) {
+			nuevas[index] = nuevaRuta;
+		} else {
+			nuevas.add(nuevaRuta);
 		}
+		await _guardarRutas(nuevas);
 	}
 
 	// ==========================================
 	// ELIMINAR RUTA
 	// ==========================================
 	Future<void> _eliminarRuta(int index) async {
+		if (_guardando) return;
 		final confirmar = await showDialog<bool>(
 			context: context,
 			builder: (ctx) => AlertDialog(
@@ -201,11 +197,22 @@ class _NextcloudStgsState extends State<NextcloudStgs> {
 			),
 		);
 
-		if (confirmar == true) {
-			setState(() {
-				_rutasAlternativas.removeAt(index);
-			});
-			await JsonStorage.setJson(_keyRutasAlt, _rutasAlternativas);
+		if (!mounted || confirmar != true) return;
+		final nuevas = List<Map<String, dynamic>>.of(_rutasAlternativas)..removeAt(index);
+		await _guardarRutas(nuevas);
+	}
+
+	Future<void> _guardarRutas(List<Map<String, dynamic>> nuevas) async {
+		if (_guardando || !mounted) return;
+		setState(() => _guardando = true);
+		try {
+			await JsonStorage.setJson(_keyRutasAlt, nuevas);
+			if (mounted) setState(() => _rutasAlternativas = nuevas);
+		} catch (e, stack) {
+			LogService.registrar(LogOrigen.configuracion, e, stack);
+			if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No se pudieron guardar las rutas.')));
+		} finally {
+			if (mounted) setState(() => _guardando = false);
 		}
 	}
 
@@ -242,8 +249,8 @@ class _NextcloudStgsState extends State<NextcloudStgs> {
 						hintText: 'agrega ruta',
 						isFolderPath: true,
 						onSave: (newValue) async {
-							setState(() => _rutaNextCloud = newValue);
 							await JsonStorage.setString(_keyRutaNextCloud, newValue);
+							if (mounted) setState(() => _rutaNextCloud = newValue);
 							if (mounted) {
 								ScaffoldMessenger.of(context).showSnackBar(
 									const SnackBar(content: Text('Ruta principal guardada'), duration: Duration(seconds: 2)),
@@ -267,7 +274,7 @@ class _NextcloudStgsState extends State<NextcloudStgs> {
 								),
 							),
 							IconButton(
-								onPressed: () => _mostrarPopupRuta(),
+								onPressed: _guardando ? null : () => _mostrarPopupRuta(),
 								icon: const Icon(Icons.add),
 								color: context.primaryPurple,
 								style: IconButton.styleFrom(
@@ -382,13 +389,13 @@ class _NextcloudStgsState extends State<NextcloudStgs> {
 																							mainAxisSize: MainAxisSize.min,
 																							children: [
 																								IconButton(
-																									onPressed: () => _mostrarPopupRuta(index: i),
+																									onPressed: _guardando ? null : () => _mostrarPopupRuta(index: i),
 																									icon: const Icon(Icons.edit_rounded, size: 18),
 																									color: context.primaryPurple,
 																									tooltip: 'Editar',
 																								),
 																								IconButton(
-																									onPressed: () => _eliminarRuta(i),
+																									onPressed: _guardando ? null : () => _eliminarRuta(i),
 																									icon: const Icon(Icons.delete_rounded, size: 18),
 																									color: context.errorRed,
 																									tooltip: 'Eliminar',

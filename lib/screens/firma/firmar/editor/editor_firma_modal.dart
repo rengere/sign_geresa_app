@@ -1366,6 +1366,12 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 																						),
 																					),
 																				)),
+																				Positioned.fill(child: IgnorePointer(child: DecoratedBox(
+																					decoration: BoxDecoration(
+																						border: Border.all(color: context.primaryPurple, width: 0.5),
+																						borderRadius: BorderRadius.circular(2),
+																					),
+																				))),
 																				Positioned(top: 0, left: math.max(0.0, _anchoFirma * escala * _lado / ConfigSelloFirma.anchoFirma - 14), child: GestureDetector(
 																					onTap: _procesando || _bloqueoWord ? null : () => setState(() {
 																						_posicionPorcentual = null;
@@ -1699,7 +1705,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 													child: Draggable<Uint8List>(
 														data: widget.imagenFirmaBytes,
 														dragAnchorStrategy: (draggable, context, position) => _esModoVistoBueno ? const Offset(_ladoVb / 2, _ladoVb / 2) : Offset(_anchoFirma / 2, _altoFirma / 2),
-														feedback: Material(color: Colors.transparent, child: Opacity(opacity: 0.85, child: _esModoVistoBueno ? _selloVb() : SelloFirmaVisual(esModoVistoBueno: _esModoVistoBueno, hardwareDisponible: _hardwareDisponible, nombreFirmante: _nombreFirmante, dniFirmante: _dniFirmante, cargoSeleccionado: _cargoSeleccionado ?? '', motivoSeleccionado: _motivoSeleccionado, direccionOficina: _direccionOficina, totalPaginas: _totalPaginas, imagenFirmaBytes: widget.imagenFirmaBytes, imagenVistoBuenoBytes: widget.imagenVistoBuenoBytes, anchoFirma: _anchoFirma, altoFirma: _altoFirma, ladoImagen: _lado))),
+														feedback: Material(color: Colors.transparent, child: Opacity(opacity: 0.85, child: _esModoVistoBueno ? _selloVb() : DecoratedBox(position: DecorationPosition.foreground, decoration: BoxDecoration(border: Border.all(color: context.primaryPurple, width: 0.5), borderRadius: BorderRadius.circular(2)), child: SelloFirmaVisual(esModoVistoBueno: _esModoVistoBueno, hardwareDisponible: _hardwareDisponible, nombreFirmante: _nombreFirmante, dniFirmante: _dniFirmante, cargoSeleccionado: _cargoSeleccionado ?? '', motivoSeleccionado: _motivoSeleccionado, direccionOficina: _direccionOficina, totalPaginas: _totalPaginas, imagenFirmaBytes: widget.imagenFirmaBytes, imagenVistoBuenoBytes: widget.imagenVistoBuenoBytes, anchoFirma: _anchoFirma, altoFirma: _altoFirma, ladoImagen: _lado)))),
 														childWhenDragging: Opacity(opacity: 0.3, child: Image.memory(_esModoVistoBueno ? widget.imagenVistoBuenoBytes : widget.imagenFirmaBytes, width: 50, height: 50)),
 														child: Container(
 															padding: const EdgeInsets.all(8),

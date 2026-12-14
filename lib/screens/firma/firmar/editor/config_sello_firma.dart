@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 /// sin tocar `editor_firma_modal.dart`.
 class ConfigSelloFirma {
 	// ── Tamaños del sello ────────────────────────────────────────────
-	static const double anchoFirma = 240;
+	static const double anchoFirma = 205;
 	static const double altoFirma = 100;
 	static const double ladoImagen = 54;
 	static const double margen = 5;
