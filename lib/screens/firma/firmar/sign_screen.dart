@@ -273,11 +273,10 @@ class _SignScreenState extends State<SignScreen> {
 				IconButton(tooltip: 'Configurar conversor', icon: const Icon(Icons.settings), onPressed: () => showDialog<void>(context: context, builder: (_) => const ConversorConfig())),
 			]),
 			backgroundColor: context.backgroundLight,
-			body: Align(
-				alignment: const Alignment(0, -0.4),
-				child: ListenableBuilder(
+			body: ListenableBuilder(
 					listenable: ConversorService.instancia,
 					builder: (context, _) => FileDropZone(
+					arrastrePaginaCompleta: true,
 					width: 500,
 					height: 300,
 					titulo: ConversorService.instancia.disponible ? 'Arrastra tu documento (PDF o Word) aquí' : 'Arrastra tu documento PDF aquí',
@@ -288,7 +287,6 @@ class _SignScreenState extends State<SignScreen> {
 					formatosPermitidos: ConversorService.instancia.disponible ? ['docx', 'pdf'] : ['pdf'],
 					mensajeProcesando: _mensajeCarga,
 					onFileDropped: (path, nombre) => _recibirDocumento(context, path, nombre),
-					),
 				),
 			),
 		);
