@@ -15,6 +15,19 @@ Future<bool> guardarModificacion(BuildContext context, Uint8List bytes, String n
 		if (confirmar != true) return false;
 	}
 	await archivo.writeAsBytes(bytes, flush: true);
-	if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Documento modificado guardado correctamente.')));
+	try {
+		final resultado = await Process.run('powershell.exe', [
+			'-NoProfile',
+			'-NonInteractive',
+			'-Command',
+			r"$ErrorActionPreference = 'Stop'; Start-Process -FilePath $env:GERESA_DOCUMENTO_GUARDADO",
+		], environment: {'GERESA_DOCUMENTO_GUARDADO': archivo.absolute.path});
+		if (resultado.exitCode != 0) {
+			throw StateError('No se pudo abrir el documento guardado.');
+		}
+		if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Documento modificado guardado correctamente.')));
+	} catch (_) {
+		if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('El documento se guardó correctamente, pero no se pudo abrir automáticamente.')));
+	}
 	return true;
 }
