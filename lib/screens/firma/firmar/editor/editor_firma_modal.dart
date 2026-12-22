@@ -1,4 +1,5 @@
 import 'boton_recortar.dart';
+import 'package:flutter/services.dart';
 import 'recortar_documento_modal.dart';
 import 'notas_flotante.dart';
 import 'boton_imprimir.dart';
@@ -18,6 +19,7 @@ import 'package:firmador_geresa/data/motivo_firma.dart';
 import 'package:firmador_geresa/data/rutas_carpetas_docs.dart';
 import 'package:firmador_geresa/screens/firma/firmar/editor/boton_zoom.dart';
 import 'texto_documento_visual.dart';
+import 'formato_texto_panel.dart';
 import 'guardar_modificacion.dart';
 import 'package:firmador_geresa/screens/firma/firmar/editor/documento_referencial.dart' show DocumentoReferencial;
 import 'package:firmador_geresa/screens/firma/firmar/editor/documentos_ref_slider.dart';
@@ -152,6 +154,8 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 
 	final TextEditingController _paginaCtrl = TextEditingController(text: '1');
 	final TextEditingController _correlativoCtrl = TextEditingController(text: '');
+	final FocusNode _textoFocus = FocusNode();
+	final FocusNode _textoDocumentoFocus = FocusNode(debugLabel: 'Texto colocado en PDF', skipTraversal: true);
 
 	final DetectorDnieService _detector = DetectorDnieService();
 	bool _hardwareDisponible = false;
@@ -365,7 +369,8 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 	bool get _haySello => _esModoVistoBueno ? _hayVb : _posicionPorcentual != null;
 	bool get _soloTexto => _hayTexto && !_haySello;
 
-	double _fuenteCorrelativo = 12.0;
+	FormatoTextoDocumento _formatoTexto = const FormatoTextoDocumento();
+	bool _errorVerificacionFirmas = false;
 	Offset? _posicionCorrelativo;
 	int _paginaTexto = 1;
 
@@ -384,7 +389,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 	double get _anchoFirma => _medidasFirma().width;
 	double get _altoFirma => _medidasFirma().height;
 	static const double _lado = ConfigSelloFirma.ladoImagen;
-	Size get _medidaTexto => TextoDocumentoVisual.medir(_correlativoCtrl.text, _fuenteCorrelativo, _tamanos.isEmpty ? 500 : _tamanos.map((s) => s.width).reduce(math.min));
+	Size get _medidaTexto => TextoDocumentoVisual.medir(_correlativoCtrl.text, _formatoTexto, _tamanos.isEmpty ? 500 : _tamanos.map((s) => s.width).reduce(math.min));
 	double get _anchoCorrelativo => _medidaTexto.width;
 	double get _altoCorrelativo => _medidaTexto.height;
 
@@ -412,6 +417,11 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 	@override
 	void initState() {
 		super.initState();
+		_textoFocus.addListener(() {
+			if (mounted && _textoFocus.hasFocus && !_textoExpandido) {
+				setState(() => _textoExpandido = true);
+			}
+		});
 		_cargarNotas();
 		_cargarConfiguracionFirma();
 		_pdfBase = widget.pdfBytes;
@@ -424,15 +434,6 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 		_nombreFirmante = widget.nombreFirmante;
 		_dniFirmante = widget.dniFirmante;
 		_hardwareDisponible = _nombreFirmante.isNotEmpty && _dniFirmante.isNotEmpty;
-		// Selección inicial: reutilizar la lectura del DNIe realizada antes de abrir el editor.
-		// El polling posterior solo actualiza el hardware, nunca el modo elegido.
-		if (!_hardwareDisponible) {
-			_esModoVistoBueno = true;
-			final motivoVbActivo = JsonStorage.getString('vb_motivo_activo');
-			_motivoSeleccionado = motivoVbActivo != null && _motivosVbDisponibles.contains(motivoVbActivo)
-				? motivoVbActivo
-				: (_motivosVbDisponibles.isNotEmpty ? _motivosVbDisponibles.first : 'Visto bueno');
-		}
 		_detector.onCambioHardware = (disponible) {
 			_lecturaAutomatica = _alCambiarHardware(disponible);
 		};
@@ -446,6 +447,8 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 		_detector.detener();
 		_notaCtrl.dispose();
 		_paginaCtrl.dispose();
+		_textoDocumentoFocus.dispose();
+		_textoFocus.dispose();
 		_correlativoCtrl.dispose();
 		super.dispose();
 	}
@@ -530,25 +533,30 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 	}
 
 	Future<void> _verificarSiFirmado() async {
+		if (!mounted) return;
+		setState(() { _verificandoFirmas = true; _errorVerificacionFirmas = false; _documentoYaFirmado = true; });
 		bool protegido = true;
+		bool error = false;
 		try {
 			final resultado = await ApiService().verificar(pdfBytes: _pdfBase, nombreArchivo: widget.nombreArchivo).timeout(const Duration(seconds: 30));
 			final firmas = resultado['firmas'];
-			protegido = firmas is! List || firmas.isNotEmpty;
-		} catch (_) {
-			// Ante un error no se permite modificar el PDF.
-		}
+			if (firmas is! List) throw StateError('Respuesta de verificación incompleta');
+			protegido = firmas.isNotEmpty;
+		} catch (_) { error = true; }
 		if (!mounted) return;
 		setState(() {
 			_documentoYaFirmado = protegido;
 			_verificandoFirmas = false;
+			_errorVerificacionFirmas = error;
+			_esModoVistoBueno = !protegido && !_hardwareDisponible;
 			if (protegido) {
 				_foliarDocumento = false;
-				_esModoVistoBueno = false;
 				_reiniciarVb();
 				_posicionCorrelativo = null;
-				_motivoSeleccionado = _motivosFirmaDisponibles.contains(_motivoSeleccionado) ? _motivoSeleccionado : (_motivosFirmaDisponibles.isEmpty ? '' : _motivosFirmaDisponibles.first);
 			}
+			final motivos = _esModoVistoBueno ? _motivosVbDisponibles : _motivosFirmaDisponibles;
+			final activo = JsonStorage.getString(_esModoVistoBueno ? 'vb_motivo_activo' : 'firma_motivo_activo');
+			_motivoSeleccionado = activo != null && motivos.contains(activo) ? activo : (motivos.isEmpty ? (_esModoVistoBueno ? 'Visto bueno' : '') : motivos.first);
 		});
 	}
 
@@ -883,7 +891,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 	}
 
 	void _alSoltar(DragTargetDetails<Uint8List> details) {
-		if (_verificandoFirmas || _procesando || (_documentoYaFirmado && _esModoVistoBueno)) return;
+		if (_verificandoFirmas || _errorVerificacionFirmas || _procesando || (_documentoYaFirmado && _esModoVistoBueno)) return;
 		if (!_pdfController.isReady || _tamanos.isEmpty) return;
 		final box = _stackKey.currentContext?.findRenderObject() as RenderBox?;
 		if (box == null) return;
@@ -922,7 +930,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 	}
 
 	void _alSoltarCorrelativo(DragTargetDetails<_ArrastreCorrelativo> details) {
-		if (_documentoYaFirmado || _procesando) return;
+		if (_documentoYaFirmado || _verificandoFirmas || _procesando || _bloqueoWord) return;
 		if (!_pdfController.isReady || _tamanos.isEmpty) return;
 		final box = _stackKey.currentContext?.findRenderObject() as RenderBox?;
 		if (box == null) return;
@@ -948,6 +956,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 			_paginaTexto = idx + 1;
 			_posicionCorrelativo = _limitarCorrelativo(Offset(cx - (_anchoCorrelativo / size.width) / 2, cy - (_altoCorrelativo / size.height) / 2), idx + 1);
 		});
+		_textoDocumentoFocus.requestFocus();
 	}
 
 	void _alSoltarQr(DragTargetDetails<_ArrastreQr> details) {
@@ -1001,7 +1010,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 		if (!mounted || _procesando || _bloqueoWord) return;
 		if (_anexoSeleccionado != null) return;
 		if (_cargandoAnexos || _reinicioPendiente) return;
-		if (_verificandoFirmas || (!_haySello && !_hayTexto) || (_documentoYaFirmado && _esModoVistoBueno)) return;
+		if (_verificandoFirmas || _errorVerificacionFirmas || (!_haySello && !_hayTexto) || (_documentoYaFirmado && _esModoVistoBueno)) return;
 		if ((_sesionAnexos != null || _anexosPendientes.isNotEmpty) && _urlAnexos == null) {
 			ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No se pudo preparar el enlace de anexos. Vuelve a presionar el botón de nube.')));
 			return;
@@ -1031,7 +1040,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 			if (!mounted) return;
 			if (_soloTexto) {
 				if (_anexosPendientes.isNotEmpty || _sesionAnexos != null || _posicionQr != null) throw StateError('Retira los anexos o coloca una firma o visto bueno antes de confirmar.');
-				final bytes = await TextoDocumentoVisual.incorporar(_documentoUnido, _paginaTexto, _posicionCorrelativo!, _correlativoCtrl.text, _fuenteCorrelativo, _medidaTexto);
+				final bytes = await TextoDocumentoVisual.incorporar(_documentoUnido, _paginaTexto, _posicionCorrelativo!, _correlativoCtrl.text, _formatoTexto, _medidaTexto);
 				if (!mounted) return;
 				final guardado = await guardarModificacion(context, bytes, widget.nombreArchivo);
 				if (mounted && guardado) Navigator.of(context).pop(null);
@@ -1115,7 +1124,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 					}
 
 					if (_hayTexto) {
-						await TextoDocumentoVisual.dibujar(docFoliar.pages[_paginaTexto - 1], _posicionCorrelativo!, _correlativoCtrl.text, _fuenteCorrelativo, _medidaTexto);
+						await TextoDocumentoVisual.dibujar(docFoliar.pages[_paginaTexto - 1], _posicionCorrelativo!, _correlativoCtrl.text, _formatoTexto, _medidaTexto);
 					}
 
 					if (_posicionQr != null && _urlAnexos != null) {
@@ -1409,23 +1418,55 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 																			top: _posicionCorrelativo!.dy * pageRect.height,
 																			width: _anchoCorrelativo * escala,
 																			height: _altoCorrelativo * escala,
-																			child: GestureDetector(
-																				onPanUpdate: (details) {
-																					setState(() {
-																						final nuevo = Offset(_posicionCorrelativo!.dx + details.delta.dx / pageRect.width, _posicionCorrelativo!.dy + details.delta.dy / pageRect.height);
-																						_posicionCorrelativo = _limitarCorrelativo(nuevo, _paginaTexto);
-																					});
+																			child: TapRegion(
+																				onTapOutside: (_) {
+																					if (_textoDocumentoFocus.hasFocus) _textoDocumentoFocus.unfocus();
 																				},
-																				child: MouseRegion(
+																				child: Focus(
+																					focusNode: _textoDocumentoFocus,
+																					onKeyEvent: (node, event) {
+																						if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
+																						if (!_hayTexto || _verificandoFirmas || _procesando || _bloqueoWord || pageRect.width <= 0 || pageRect.height <= 0) return KeyEventResult.ignored;
+																						final key = event.logicalKey;
+																						final Offset delta;
+																						if (key == LogicalKeyboardKey.arrowLeft) {
+																							delta = const Offset(-1, 0);
+																						} else if (key == LogicalKeyboardKey.arrowRight) {
+																							delta = const Offset(1, 0);
+																						} else if (key == LogicalKeyboardKey.arrowUp) {
+																							delta = const Offset(0, -1);
+																						} else if (key == LogicalKeyboardKey.arrowDown) {
+																							delta = const Offset(0, 1);
+																						} else {
+																							return KeyEventResult.ignored;
+																						}
+																						setState(() {
+																							final nuevo = _posicionCorrelativo! + Offset(delta.dx / pageRect.width, delta.dy / pageRect.height);
+																							_posicionCorrelativo = _limitarCorrelativo(nuevo, _paginaTexto);
+																						});
+																						return KeyEventResult.handled;
+																					},
+																					child: GestureDetector(
+																						onTap: _procesando || _bloqueoWord || _verificandoFirmas ? null : () => _textoDocumentoFocus.requestFocus(),
+																						onPanStart: _procesando || _bloqueoWord || _verificandoFirmas ? null : (_) => _textoDocumentoFocus.requestFocus(),
+																						onPanUpdate: _procesando || _bloqueoWord || _verificandoFirmas ? null : (details) {
+																							setState(() {
+																								final nuevo = Offset(_posicionCorrelativo!.dx + details.delta.dx / pageRect.width, _posicionCorrelativo!.dy + details.delta.dy / pageRect.height);
+																								_posicionCorrelativo = _limitarCorrelativo(nuevo, _paginaTexto);
+																							});
+																						},
+																						child: MouseRegion(
 																					cursor: SystemMouseCursors.grab,
 																					child: FittedBox(
 																						fit: BoxFit.fill,
 																						child: TextoDocumentoVisual(
 																							texto: _correlativoCtrl.text,
-																							fuente: _fuenteCorrelativo,
+																							formato: _formatoTexto,
 																							ancho: _anchoCorrelativo,
 																							alto: _altoCorrelativo,
 																						),
+																					),
+																				),
 																					),
 																				),
 																			),
@@ -1691,6 +1732,18 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 								],
 							),
 						)
+					else if (_verificandoFirmas || _errorVerificacionFirmas)
+						Container(width: 300, color: context.surfaceWhite, padding: const EdgeInsets.all(24), child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+							if (_verificandoFirmas) ...[
+								CircularProgressIndicator(color: context.primaryPurple),
+								const SizedBox(height: 16),
+								const Text('Comprobando documento...', textAlign: TextAlign.center),
+							] else ...[
+								const Text('No se pudo comprobar el documento.', textAlign: TextAlign.center),
+								TextButton(onPressed: _procesando ? null : _verificarSiFirmado, child: const Text('Reintentar')),
+							],
+							TextButton(onPressed: _procesando ? null : () => Navigator.of(context).pop(null), child: const Text('Cancelar')),
+						]))
 					else
 					SizedBox(width: 300, child: Stack(fit: StackFit.expand, children: [
 					Container(
@@ -1699,7 +1752,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 						child: Column(
 							children: [
 								Expanded(
-									child: AbsorbPointer(absorbing: _bloqueoWord, child: SingleChildScrollView(
+									child: AbsorbPointer(absorbing: _bloqueoWord || _procesando, child: SingleChildScrollView(
 										padding: const EdgeInsets.all(24),
 										child: Column(
 											crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1777,52 +1830,66 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 												],
 												if (!_documentoYaFirmado) ...[
 													const SizedBox(height: 16),
-													Container(
-														padding: const EdgeInsets.all(12),
-														decoration: BoxDecoration(color: context.surfaceGrey, borderRadius: BorderRadius.circular(context.radiusMd), border: Border.all(color: context.borderColor)),
-														child: Column(
-															crossAxisAlignment: CrossAxisAlignment.start,
-															children: [
-																Row(
-																	mainAxisAlignment: MainAxisAlignment.spaceBetween,
-																	children: [
-																		Text('Añadir texto', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: context.textDark)),
-																		Row(children: [
-																			if (_correlativoCtrl.text.isNotEmpty)
-																				IconButton(
-																					onPressed: () { setState(() { _correlativoCtrl.clear(); _posicionCorrelativo = null; }); },
-																					icon: const Icon(Icons.close_rounded, size: 18, color: Colors.red),
-																					padding: EdgeInsets.zero,
-																					constraints: const BoxConstraints(),
-																					tooltip: 'Quitar texto',
-																				),
-																			const SizedBox(width: 8),
-																			IconButton(onPressed: () => setState(() => _fuenteCorrelativo = (_fuenteCorrelativo - 2).clamp(8, 30)), icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 20), padding: EdgeInsets.zero, constraints: const BoxConstraints()),
-																			IconButton(onPressed: () => setState(() => _fuenteCorrelativo = (_fuenteCorrelativo + 2).clamp(8, 30)), icon: const Icon(Icons.keyboard_arrow_up_rounded, size: 20), padding: EdgeInsets.zero, constraints: const BoxConstraints()),
-																		]),
-																	],
-																),
-																const SizedBox(height: 8),
-																if (_correlativoCtrl.text.isNotEmpty)
-																	Center(
-																		child: Draggable<_ArrastreCorrelativo>(
-													data: _ArrastreCorrelativo(_correlativoCtrl.text),
-																			dragAnchorStrategy: (draggable, context, position) => Offset(_anchoCorrelativo / 2, _altoCorrelativo / 2),
-																			feedback: Material(color: Colors.transparent, child: Opacity(opacity: 0.85, child: TextoDocumentoVisual(texto: _correlativoCtrl.text, fuente: _fuenteCorrelativo, ancho: _anchoCorrelativo, alto: _altoCorrelativo))),
-																			childWhenDragging: Opacity(opacity: 0.3, child: Icon(Icons.drag_indicator, color: context.textGrey)),
-																			child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 220, maxHeight: 150), child: FittedBox(fit: BoxFit.scaleDown, child: TextoDocumentoVisual(texto: _correlativoCtrl.text, fuente: _fuenteCorrelativo, ancho: _anchoCorrelativo, alto: _altoCorrelativo))),
-																		),
+													TextFieldTapRegion(
+														child: Container(
+															padding: const EdgeInsets.all(12),
+															decoration: BoxDecoration(color: context.surfaceGrey, borderRadius: BorderRadius.circular(context.radiusMd), border: Border.all(color: context.borderColor)),
+															child: Column(
+																crossAxisAlignment: CrossAxisAlignment.start,
+																children: [
+																	Row(
+																		mainAxisAlignment: MainAxisAlignment.spaceBetween,
+																		children: [
+																			Text('Añadir texto', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: context.textDark)),
+																			Row(children: [
+																				if (_correlativoCtrl.text.isNotEmpty)
+																					IconButton(
+																						onPressed: () { setState(() { _correlativoCtrl.clear(); _posicionCorrelativo = null; }); },
+																						icon: const Icon(Icons.close_rounded, size: 18, color: Colors.red),
+																						padding: EdgeInsets.zero,
+																						constraints: const BoxConstraints(),
+																						tooltip: 'Quitar texto',
+																					),
+																				const SizedBox(width: 8),
+																			]),
+																		],
 																	),
-																const SizedBox(height: 8),
-																TextField(
-																	controller: _correlativoCtrl,
-																	maxLines: _textoExpandido ? 5 : 1,
-																	onTap: () => setState(() => _textoExpandido = true),
-																	decoration: InputDecoration(hintText: 'Escribe un texto...', filled: true, fillColor: context.surfaceWhite, isDense: true, counterText: '', contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10), border: OutlineInputBorder(borderRadius: BorderRadius.circular(8))),
-																	style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-																	onChanged: (val) { setState(() { if (val.trim().isEmpty) { _posicionCorrelativo = null; } else if (_posicionCorrelativo != null) { _posicionCorrelativo = _limitarCorrelativo(_posicionCorrelativo!, _paginaTexto); } }); },
-																),
-															],
+																	const SizedBox(height: 8),
+																	if (_correlativoCtrl.text.isNotEmpty)
+																		Center(
+																			child: Draggable<_ArrastreCorrelativo>(
+														data: _ArrastreCorrelativo(_correlativoCtrl.text),
+																				dragAnchorStrategy: (draggable, context, position) => Offset(_anchoCorrelativo / 2, _altoCorrelativo / 2),
+																				feedback: Material(color: Colors.transparent, child: Opacity(opacity: 0.85, child: TextoDocumentoVisual(texto: _correlativoCtrl.text, formato: _formatoTexto, ancho: _anchoCorrelativo, alto: _altoCorrelativo))),
+																				childWhenDragging: Opacity(opacity: 0.3, child: Icon(Icons.drag_indicator, color: context.textGrey)),
+																				child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 220, maxHeight: 150), child: FittedBox(fit: BoxFit.scaleDown, child: TextoDocumentoVisual(texto: _correlativoCtrl.text, formato: _formatoTexto, ancho: _anchoCorrelativo, alto: _altoCorrelativo))),
+																			),
+																		),
+																	const SizedBox(height: 8),
+																	TextField(
+																	key: const ValueKey('entrada_texto_documento'),
+																	focusNode: _textoFocus,
+																		controller: _correlativoCtrl,
+																		maxLines: _textoExpandido ? 5 : 1,
+																		onTap: () {
+																	if (!_textoExpandido) setState(() => _textoExpandido = true);
+																},
+																onTapOutside: (_) {
+																	_textoFocus.unfocus();
+																	if (_textoExpandido && _correlativoCtrl.text.isEmpty) {
+																		setState(() => _textoExpandido = false);
+																	}
+																},
+																		decoration: InputDecoration(hintText: 'Escribe un texto...', filled: true, fillColor: context.surfaceWhite, isDense: true, counterText: '', contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10), border: OutlineInputBorder(borderRadius: BorderRadius.circular(8))),
+																		style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+																		onChanged: (val) { setState(() { if (val.trim().isEmpty) { _posicionCorrelativo = null; } else if (_posicionCorrelativo != null) { _posicionCorrelativo = _limitarCorrelativo(_posicionCorrelativo!, _paginaTexto); } }); },
+																	),
+																	if (_textoExpandido)
+																		FormatoTextoPanel(formato: _formatoTexto, habilitado: !_procesando, onChanged: (formato) {
+																			setState(() { _formatoTexto = formato; if (_posicionCorrelativo != null) _posicionCorrelativo = _limitarCorrelativo(_posicionCorrelativo!, _paginaTexto); });
+																		}),
+																],
+															),
 														),
 													),
 												],
