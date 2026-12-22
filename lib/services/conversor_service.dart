@@ -5,6 +5,37 @@ import 'package:flutter/foundation.dart';
 import 'package:firmador_geresa/assets/tools/files_manag/json_storage.dart';
 import 'package:firmador_geresa/data/rutas_carpetas_docs.dart';
 
+// Control de cancelación de una única operación. No altera la configuración.
+class ConversionCancelada implements Exception {
+	const ConversionCancelada();
+	@override
+	String toString() => 'Operación cancelada.';
+}
+
+class CancelacionConversion {
+	final Completer<void> _control = Completer<void>();
+	bool get cancelada => _control.isCompleted;
+	Future<void> get alCancelar => _control.future;
+
+	void cancelar() {
+		if (!cancelada) _control.complete();
+	}
+
+	void comprobar() {
+		if (cancelada) throw const ConversionCancelada();
+	}
+
+	// El Future original conserva un manejador aunque se cancele la espera.
+	Future<T> esperar<T>(Future<T> trabajo) async {
+		final resultado = await Future.any<T>([
+			trabajo,
+			alCancelar.then<T>((_) => throw const ConversionCancelada()),
+		]);
+		comprobar();
+		return resultado;
+	}
+}
+
 class ConversorService extends ChangeNotifier {
 	static final instancia = ConversorService._();
 	ConversorService._();
@@ -19,6 +50,34 @@ class ConversorService extends ChangeNotifier {
 	bool disponible = false;
 	bool ocupado = false;
 	bool validandoConfiguracion = false;
+	bool _operacionEnCurso = false;
+	Future<int>? _salidaPendiente;
+
+	void _iniciarOperacion() {
+		_operacionEnCurso = true;
+		ocupado = true;
+	}
+
+	void _finalizarOperacion() {
+		_operacionEnCurso = false;
+		// Si Windows no ha confirmado la salida del proceso auxiliar,
+		// permitir volver a la interfaz pero no ejecutar otro conversor.
+		ocupado = _salidaPendiente != null;
+		notifyListeners();
+	}
+
+	void _vigilarSalida(Process proceso) {
+		final salida = proceso.exitCode;
+		_salidaPendiente = salida;
+		unawaited(salida.then<void>((_) {
+			if (!identical(_salidaPendiente, salida)) return;
+			_salidaPendiente = null;
+			if (!_operacionEnCurso) {
+				ocupado = false;
+				notifyListeners();
+			}
+		}));
+	}
 
 	// Solo recupera la configuración; no ejecuta Word ni LibreOffice.
 	Future<void> inicializar() async {
@@ -46,7 +105,7 @@ class ConversorService extends ChangeNotifier {
 
 	Future<void> _validar({String? nuevaRuta, String? nuevoMotor, bool completa = false}) async {
 		if (ocupado) return;
-		ocupado = true;
+		_iniciarOperacion();
 		validandoConfiguracion = true;
 		disponible = false;
 		detalle = 'Comprobando conversor...';
@@ -85,29 +144,99 @@ class ConversorService extends ChangeNotifier {
 			detalle = '$e';
 			try { await _guardarValidacion(); } catch (error) { debugPrint('[Conversor] No se pudo guardar la validación: $error'); }
 		} finally {
-			ocupado = false;
 			validandoConfiguracion = false;
-			notifyListeners();
+			_finalizarOperacion();
 		}
 	}
 
-	Future<String> _ejecutar(String exe, List<String> args, {int segundos = 120, Map<String, String>? entorno}) async {
-		final proceso = await Process.start(exe, args, environment: entorno, runInShell: false);
+	// Detiene solo el proceso lanzado por este servicio. En Word se intenta
+	// primero la cancelación cooperativa para que COM ejecute su finally.
+	Future<void> _detenerProceso(
+		Process proceso,
+		Future<List<dynamic>> finalizacion, {
+		File? marcaCancelacion,
+		bool arbolLibreOffice = false,
+	}) async {
+		if (marcaCancelacion != null) {
+			try { await marcaCancelacion.writeAsString('cancelar', flush: true); }
+			catch (e) { debugPrint('[Conversor] No se pudo solicitar el cierre cooperativo: $e'); }
+			try {
+				await finalizacion.timeout(const Duration(seconds: 3));
+				return;
+			} catch (_) {
+				// Si una llamada COM está bloqueada, el script no puede
+				// comprobar la marca hasta que esa llamada vuelva.
+			}
+		}
+
+		// LibreOffice se lanza con un perfil temporal propio. No se busca
+		// ni se termina por nombre ninguna instancia ajena a esta operación.
+		if (arbolLibreOffice && Platform.isWindows) {
+			var terminado = false;
+			unawaited(proceso.exitCode.then<void>((_) { terminado = true; }));
+			await Future<void>.delayed(Duration.zero);
+			if (!terminado) {
+				try {
+					await Process.run('taskkill.exe', ['/PID', '${proceso.pid}', '/T', '/F'])
+						.timeout(const Duration(seconds: 3));
+				} catch (e) {
+					debugPrint('[Conversor] No se pudo cerrar el árbol del conversor: $e');
+				}
+			}
+		}
+		try { proceso.kill(); }
+		catch (e) { debugPrint('[Conversor] No se pudo detener el proceso auxiliar: $e'); }
+
 		try {
-			final resultados = await Future.wait<dynamic>([
-				proceso.exitCode,
-				proceso.stdout.transform(const Utf8Decoder(allowMalformed: true)).join(),
-				proceso.stderr.transform(const Utf8Decoder(allowMalformed: true)).join(),
-			]).timeout(Duration(seconds: segundos));
+			await proceso.exitCode.timeout(const Duration(seconds: 3));
+		} on TimeoutException {
+			_vigilarSalida(proceso);
+			debugPrint('[Conversor] Windows aún no confirma la salida del proceso auxiliar.');
+			return;
+		}
+		// Los streams pueden tardar en cerrarse aunque el proceso haya salido.
+		try { await finalizacion.timeout(const Duration(milliseconds: 500)); }
+		catch (e) { debugPrint('[Conversor] Finalización de streams pendiente: $e'); }
+	}
+
+	Future<String> _ejecutar(String exe, List<String> args, {
+		int segundos = 120,
+		Map<String, String>? entorno,
+		CancelacionConversion? cancelacion,
+		File? marcaCancelacion,
+		bool arbolLibreOffice = false,
+	}) async {
+		cancelacion?.comprobar();
+		final proceso = await Process.start(exe, args, environment: entorno, runInShell: false);
+		final finalizacion = Future.wait<dynamic>([
+			proceso.exitCode,
+			proceso.stdout.transform(const Utf8Decoder(allowMalformed: true)).join(),
+			proceso.stderr.transform(const Utf8Decoder(allowMalformed: true)).join(),
+		]);
+		try {
+			final espera = cancelacion == null ? finalizacion : cancelacion.esperar(finalizacion);
+			final resultados = await espera.timeout(Duration(seconds: segundos));
+			cancelacion?.comprobar();
 			if (resultados[0] != 0) throw Exception('${resultados[2]} ${resultados[1]}');
 			return resultados[1] as String;
+		} on ConversionCancelada {
+			await _detenerProceso(proceso, finalizacion,
+				marcaCancelacion: marcaCancelacion, arbolLibreOffice: arbolLibreOffice);
+			rethrow;
 		} on TimeoutException {
-			proceso.kill();
+			await _detenerProceso(proceso, finalizacion,
+				marcaCancelacion: marcaCancelacion, arbolLibreOffice: arbolLibreOffice);
+			cancelacion?.comprobar();
 			throw Exception('El conversor superó el tiempo máximo de $segundos segundos.');
 		}
 	}
 
-	Future<String> _word({String? origen, String? destino}) async {
+	Future<String> _word({
+		String? origen,
+		String? destino,
+		CancelacionConversion? cancelacion,
+		File? marcaCancelacion,
+	}) async {
 		if (!Platform.isWindows) throw Exception('Microsoft Word COM requiere Windows.');
 		final salida = await _ejecutar('powershell.exe', [
 			'-NoProfile', '-NonInteractive', '-STA', '-Command',
@@ -115,16 +244,36 @@ class ConversorService extends ChangeNotifier {
 $word = $null
 $doc = $null
 $docs = $null
+$sesionVacia = $false
+$alertasOriginales = $null
+$seguridadOriginal = $null
+$cerrarSesion = $false
+function Comprobar-Cancelacion {
+	if ($env:GERESA_CANCELACION -and (Test-Path -LiteralPath $env:GERESA_CANCELACION)) {
+		throw [System.OperationCanceledException]::new('Conversión cancelada.')
+	}
+}
 try {
+	Comprobar-Cancelacion
 	$word = New-Object -ComObject Word.Application
+	$docs = $word.Documents
+	# No alterar una sesión que ya contenga documentos del usuario.
+	if ($docs.Count -ne 0) {
+		throw 'Word tiene documentos abiertos en la sesión de automatización. Cierre el documento y vuelva a intentar.'
+	}
+	$sesionVacia = $true
+	$alertasOriginales = $word.DisplayAlerts
+	$seguridadOriginal = $word.AutomationSecurity
 	$word.Visible = $false
 	$word.DisplayAlerts = 0
 	$word.AutomationSecurity = 3
 	$version = $word.Version
+	Comprobar-Cancelacion
 	if ($env:GERESA_ORIGEN) {
-		$docs = $word.Documents
 		$doc = $docs.Open($env:GERESA_ORIGEN, $false, $true)
+		Comprobar-Cancelacion
 		$doc.ExportAsFixedFormat($env:GERESA_DESTINO, 17)
+		Comprobar-Cancelacion
 	}
 } finally {
 	try {
@@ -133,15 +282,43 @@ try {
 			finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($doc) }
 		}
 	} finally {
-		if ($null -ne $docs) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($docs) }
-		if ($null -ne $word) {
-			try { $word.Quit([ref]0) }
-			finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($word) }
+		try {
+			if ($sesionVacia -and $null -ne $docs) {
+				$cerrarSesion = ($docs.Count -eq 0)
+				if (-not $cerrarSesion -and $null -ne $word) {
+					# Si aparecieron documentos ajenos, restaurar las opciones
+					# y no ejecutar Quit sobre esa sesión.
+					if ($null -ne $alertasOriginales) { $word.DisplayAlerts = $alertasOriginales }
+					if ($null -ne $seguridadOriginal) { $word.AutomationSecurity = $seguridadOriginal }
+				}
+			}
+		} finally {
+			try {
+				if ($null -ne $docs) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($docs) }
+			} finally {
+				try {
+					if ($null -ne $word) {
+						try { if ($cerrarSesion) { $word.Quit([ref]0) } }
+						finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($word) }
+					}
+				} finally {
+					[GC]::Collect()
+					[GC]::WaitForPendingFinalizers()
+				}
+			}
 		}
 	}
 }
 Write-Output $version''',
-		], segundos: origen == null ? 30 : 120, entorno: {'GERESA_ORIGEN': origen ?? '', 'GERESA_DESTINO': destino ?? ''});
+		], segundos: origen == null ? 30 : 120,
+			entorno: {
+				'GERESA_ORIGEN': origen ?? '',
+				'GERESA_DESTINO': destino ?? '',
+				'GERESA_CANCELACION': marcaCancelacion?.path ?? '',
+			},
+			cancelacion: cancelacion,
+			marcaCancelacion: marcaCancelacion);
+
 		if (salida.trim().isEmpty) throw Exception('Word no devolvió su versión.');
 		return salida.trim();
 	}
@@ -152,27 +329,61 @@ Write-Output $version''',
 		return Platform.isWindows && ruta.toLowerCase().endsWith('soffice.exe') && await File(consola).exists() ? consola : ruta;
 	}
 
-	Future<Uint8List> _convertir(Uint8List bytes, {bool prueba = false}) async {
+	Future<Uint8List> _convertir(Uint8List bytes, {
+		bool prueba = false,
+		CancelacionConversion? cancelacion,
+	}) async {
+		cancelacion?.comprobar();
 		final temporal = await Directory.systemTemp.createTemp('geresa_conversion_');
 		try {
 			final sep = Platform.pathSeparator;
 			final origen = '${temporal.path}${sep}documento.${prueba ? 'rtf' : 'docx'}';
 			final destino = '${temporal.path}${sep}documento.pdf';
+			final marca = File('${temporal.path}${sep}cancelar');
 			await File(origen).writeAsBytes(bytes, flush: true);
+			cancelacion?.comprobar();
 			if (motor == word) {
-				await _word(origen: origen, destino: destino);
+				await _word(origen: origen, destino: destino,
+					cancelacion: cancelacion, marcaCancelacion: marca);
 			} else {
 				final perfil = Directory('${temporal.path}${sep}perfil').uri.toString();
-				await _ejecutar(await _ejecutableLibre(), ['-env:UserInstallation=$perfil', '--headless', '--nologo', '--nodefault', '--norestore', '--convert-to', 'pdf:writer_pdf_Export', '--outdir', temporal.path, origen]);
+				await _ejecutar(await _ejecutableLibre(), ['-env:UserInstallation=$perfil', '--headless', '--nologo', '--nodefault', '--norestore', '--convert-to', 'pdf:writer_pdf_Export', '--outdir', temporal.path, origen],
+					cancelacion: cancelacion, arbolLibreOffice: true);
 			}
+			cancelacion?.comprobar();
 			final pdf = File(destino);
 			if (!await pdf.exists()) throw Exception('No se generó el PDF.');
 			final resultado = await pdf.readAsBytes();
+			cancelacion?.comprobar();
 			if (resultado.length < 5 || ascii.decode(resultado.take(5).toList(), allowInvalid: true) != '%PDF-') throw Exception('El archivo generado no es un PDF válido.');
 			return resultado;
 		} finally {
-			try { await temporal.delete(recursive: true); } catch (e) { debugPrint('[Conversor] Limpieza pendiente: $e'); }
+			await _limpiarTemporal(temporal);
 		}
+	}
+
+	Future<void> _limpiarTemporal(Directory temporal) async {
+		try {
+			if (await temporal.exists()) await temporal.delete(recursive: true);
+		} catch (e) {
+			// El resultado ya está en memoria. El bloqueo de Windows no
+			// debe invalidar la conversión ni demorar la interfaz.
+			unawaited(_reintentarLimpieza(temporal, e));
+		}
+	}
+
+	Future<void> _reintentarLimpieza(Directory temporal, Object error) async {
+		Object ultimoError = error;
+		for (final espera in const [250, 500, 1000, 2000, 5000]) {
+			await Future<void>.delayed(Duration(milliseconds: espera));
+			try {
+				if (await temporal.exists()) await temporal.delete(recursive: true);
+				return;
+			} catch (e) {
+				ultimoError = e;
+			}
+		}
+		debugPrint('[Conversor] Limpieza pendiente tras reintentos: ${temporal.path}. $ultimoError');
 	}
 
 	Future<void> _pruebaConversion() async {
@@ -181,16 +392,21 @@ Write-Output $version''',
 
 	Future<bool> prepararWord() async => disponible && !ocupado;
 
-	Future<Uint8List> convertirWordAPdf({required Uint8List docxBytes, required String nombreArchivo}) async {
-		if (ocupado || !disponible) throw StateError('Conversor no disponible.');
+	Future<Uint8List> convertirWordAPdf({
+		required Uint8List docxBytes,
+		required String nombreArchivo,
+		CancelacionConversion? cancelacion,
+	}) async {
+		cancelacion?.comprobar();
+		if (ocupado) throw StateError('El conversor aún está ocupado. Espere a que termine la operación anterior.');
+		if (!disponible) throw StateError('Conversor no disponible.');
 		if (!nombreArchivo.toLowerCase().endsWith('.docx')) throw ArgumentError('Se requiere DOCX.');
-		ocupado = true;
+		_iniciarOperacion();
 		notifyListeners();
 		try {
-			return await _convertir(docxBytes);
+			return await _convertir(docxBytes, cancelacion: cancelacion);
 		} finally {
-			ocupado = false;
-			notifyListeners();
+			_finalizarOperacion();
 		}
 	}
 
