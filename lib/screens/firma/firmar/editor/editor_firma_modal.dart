@@ -2,6 +2,7 @@ import 'boton_recortar.dart';
 import 'package:flutter/services.dart';
 import 'recortar_documento_modal.dart';
 import 'notas_flotante.dart';
+import 'textos_flotante.dart';
 import 'boton_imprimir.dart';
 import 'boton_abrir_externo.dart';
 import '../../archivos/internal/notas_service.dart';
@@ -19,6 +20,7 @@ import 'package:firmador_geresa/data/motivo_firma.dart';
 import 'package:firmador_geresa/data/rutas_carpetas_docs.dart';
 import 'package:firmador_geresa/screens/firma/firmar/editor/boton_zoom.dart';
 import 'texto_documento_visual.dart';
+import 'texto_colocado_overlay.dart';
 import 'formato_texto_panel.dart';
 import 'guardar_modificacion.dart';
 import 'package:firmador_geresa/screens/firma/firmar/editor/documento_referencial.dart' show DocumentoReferencial;
@@ -39,11 +41,6 @@ import 'package:firmador_geresa/services/api_service.dart';
 import 'package:firmador_geresa/screens/firma/firmar/editor/detector_dnie_service.dart';
 import 'package:firmador_geresa/screens/firma/firmar/editor/config_sello_firma.dart';
 import 'package:path/path.dart' as p;
-
-class _ArrastreCorrelativo {
-	final String valor;
-	const _ArrastreCorrelativo(this.valor);
-}
 
 class _ArrastreQr {
 	final String url;
@@ -154,8 +151,10 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 
 	final TextEditingController _paginaCtrl = TextEditingController(text: '1');
 	final TextEditingController _correlativoCtrl = TextEditingController(text: '');
-	final FocusNode _textoFocus = FocusNode();
 	final FocusNode _textoDocumentoFocus = FocusNode(debugLabel: 'Texto colocado en PDF', skipTraversal: true);
+	bool _mostrarTextos = false;
+	List<TextoColocado> _textosColocados = [];
+	String? _textoSeleccionadoId;
 
 	final DetectorDnieService _detector = DetectorDnieService();
 	bool _hardwareDisponible = false;
@@ -238,7 +237,9 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 				_paginaFirma = 1;
 				_paginaCtrl.text = '1';
 				_posicionPorcentual = null;
-				_posicionCorrelativo = null;
+				_textosColocados = [];
+				_textoSeleccionadoId = null;
+				_mostrarTextos = false;
 				_posicionQr = null;
 				_reiniciarVb();
 				_convertirVbAPdf = true;
@@ -336,12 +337,11 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 			final total = doc.pages.count;
 			doc.dispose();
 			setState(() {
-				if (_paginaTexto > total) _posicionCorrelativo = null;
+				_textosColocados = _textosColocados.where((t) => t.pagina <= total).toList();
 				if (_paginaFirma > total) {
 					_paginaFirma = total;
 					_paginaCtrl.text = '$total';
 					_posicionPorcentual = null;
-					_posicionCorrelativo = null;
 					_posicionQr = null;
 				}
 				_vbPosiciones.removeWhere((pagina, _) => pagina > total);
@@ -364,15 +364,12 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 	bool _convertirVbAPdf = true;
 	bool _documentoYaFirmado = true;
 	bool _verificandoFirmas = true;
-	bool _textoExpandido = false;
-	bool get _hayTexto => !_documentoYaFirmado && _posicionCorrelativo != null && _correlativoCtrl.text.trim().isNotEmpty;
+	bool get _hayTexto => !_documentoYaFirmado && _textosColocados.isNotEmpty;
 	bool get _haySello => _esModoVistoBueno ? _hayVb : _posicionPorcentual != null;
 	bool get _soloTexto => _hayTexto && !_haySello;
 
 	FormatoTextoDocumento _formatoTexto = const FormatoTextoDocumento();
 	bool _errorVerificacionFirmas = false;
-	Offset? _posicionCorrelativo;
-	int _paginaTexto = 1;
 
 	Size _medidasFirma([int? pagina]) {
 		final natural = SelloFirmaVisual.medirFirma(SelloFirmaVisual.lineasFirma(
@@ -389,9 +386,8 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 	double get _anchoFirma => _medidasFirma().width;
 	double get _altoFirma => _medidasFirma().height;
 	static const double _lado = ConfigSelloFirma.ladoImagen;
-	Size get _medidaTexto => TextoDocumentoVisual.medir(_correlativoCtrl.text, _formatoTexto, _tamanos.isEmpty ? 500 : _tamanos.map((s) => s.width).reduce(math.min));
-	double get _anchoCorrelativo => _medidaTexto.width;
-	double get _altoCorrelativo => _medidaTexto.height;
+	double get _anchoMinimoPagina => _tamanos.isEmpty ? 500 : _tamanos.map((s) => s.width).reduce(math.min);
+	Size _medirNuevoTexto(String texto) => TextoDocumentoVisual.medir(texto.trimRight(), _formatoTexto, _anchoMinimoPagina);
 
 	Offset? _posicionPorcentual;
 	int _paginaFirma = 1;
@@ -417,11 +413,6 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 	@override
 	void initState() {
 		super.initState();
-		_textoFocus.addListener(() {
-			if (mounted && _textoFocus.hasFocus && !_textoExpandido) {
-				setState(() => _textoExpandido = true);
-			}
-		});
 		_cargarNotas();
 		_cargarConfiguracionFirma();
 		_pdfBase = widget.pdfBytes;
@@ -448,7 +439,6 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 		_notaCtrl.dispose();
 		_paginaCtrl.dispose();
 		_textoDocumentoFocus.dispose();
-		_textoFocus.dispose();
 		_correlativoCtrl.dispose();
 		super.dispose();
 	}
@@ -552,7 +542,9 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 			if (protegido) {
 				_foliarDocumento = false;
 				_reiniciarVb();
-				_posicionCorrelativo = null;
+				_textosColocados = [];
+				_textoSeleccionadoId = null;
+				_mostrarTextos = false;
 			}
 			final motivos = _esModoVistoBueno ? _motivosVbDisponibles : _motivosFirmaDisponibles;
 			final activo = JsonStorage.getString(_esModoVistoBueno ? 'vb_motivo_activo' : 'firma_motivo_activo');
@@ -840,11 +832,11 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 		return Offset(p.dx.clamp(0.0, maxX.clamp(0.0, 1.0)), p.dy.clamp(0.0, maxY.clamp(0.0, 1.0)));
 	}
 
-	Offset _limitarCorrelativo(Offset p, int pagina) {
-		if (_tamanos.isEmpty) return p;
+	Offset _limitarTexto(Offset p, int pagina, Size medida) {
+		if (_tamanos.isEmpty || pagina < 1 || pagina > _tamanos.length) return p;
 		final s = _tamanos[pagina - 1];
-		final maxX = (1 - (_anchoCorrelativo / s.width)).clamp(0.0, 1.0);
-		final maxY = (1 - (_altoCorrelativo / s.height)).clamp(0.0, 1.0);
+		final maxX = (1 - (medida.width / s.width)).clamp(0.0, 1.0);
+		final maxY = (1 - (medida.height / s.height)).clamp(0.0, 1.0);
 		return Offset(p.dx.clamp(0.0, maxX), p.dy.clamp(0.0, maxY));
 	}
 
@@ -859,6 +851,44 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 	void _irAPagina(int pagina) {
 		if (!_pdfController.isReady) return;
 		_pdfController.goToPage(pageNumber: pagina, anchor: PdfPageAnchor.all);
+	}
+
+	/// A diferencia de [_irAPagina] (que usa a `PdfPageAnchor.all` y por eso
+	/// reencuadra/aleja la página), esto solo selecciona el texto para poder
+	/// moverlo con flechas, sin tocar el zoom ni la posición actual de la vista.
+	void _seleccionarTexto(TextoColocado t) {
+		setState(() => _textoSeleccionadoId = t.id);
+		_textoDocumentoFocus.requestFocus();
+	}
+
+	/// Verdadero si el foco del teclado está en un campo de texto. El visor lo
+	/// consulta para no usar espacio, flechas, Inicio o Fin como navegación.
+	bool get _escribiendoTexto => FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<EditableText>() != null;
+
+	// Siempre se parte del estado actual, nunca de una copia capturada al construir.
+	void _actualizarTexto(String id, TextoColocado Function(TextoColocado actual) cambio) {
+		setState(() => _textosColocados = [for (final t in _textosColocados) t.id == id ? cambio(t) : t]);
+	}
+
+	void _moverTexto(String id, Offset delta) {
+		_actualizarTexto(id, (t) => t.copyWith(posicion: _limitarTexto(t.posicion + delta, t.pagina, t.medida)));
+	}
+
+	/// El cuadro crece o encoge en vivo mientras se escribe sobre el documento.
+	void _cambiarTexto(String id, String valor) {
+		_actualizarTexto(id, (t) {
+			final ancho = t.pagina <= _tamanos.length ? _tamanos[t.pagina - 1].width : _anchoMinimoPagina;
+			final medida = TextoDocumentoVisual.medir(valor, t.formato, ancho);
+			return t.copyWith(texto: valor, medida: medida, posicion: _limitarTexto(t.posicion, t.pagina, medida));
+		});
+	}
+
+	void _eliminarTexto(String id) {
+		if (!mounted) return;
+		setState(() {
+			_textosColocados = _textosColocados.where((t) => t.id != id).toList();
+			if (_textoSeleccionadoId == id) _textoSeleccionadoId = null;
+		});
 	}
 
 	void _cambiarPagina(int delta) {
@@ -929,12 +959,15 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 		});
 	}
 
-	void _alSoltarCorrelativo(DragTargetDetails<_ArrastreCorrelativo> details) {
+	void _alSoltarCorrelativo(DragTargetDetails<String> details) {
 		if (_documentoYaFirmado || _verificandoFirmas || _procesando || _bloqueoWord) return;
 		if (!_pdfController.isReady || _tamanos.isEmpty) return;
+		final texto = _correlativoCtrl.text.trimRight();
+		if (texto.trim().isEmpty) return;
 		final box = _stackKey.currentContext?.findRenderObject() as RenderBox?;
 		if (box == null) return;
-		final centroGlobal = details.offset + Offset(_anchoCorrelativo / 2, _altoCorrelativo / 2);
+		final medida = _medirNuevoTexto(texto);
+		final centroGlobal = details.offset + Offset(medida.width / 2, medida.height / 2);
 		final local = box.globalToLocal(centroGlobal);
 		final inversa = Matrix4.inverted(_pdfController.value);
 		final doc = MatrixUtils.transformPoint(inversa, local);
@@ -952,9 +985,18 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 		final size = _tamanos[idx];
 		final cx = (doc.dx - rect.left) / rect.width;
 		final cy = (doc.dy - rect.top) / rect.height;
+		final nuevo = TextoColocado(
+			id: 'txt_${DateTime.now().microsecondsSinceEpoch}_${_textosColocados.length}',
+			texto: texto,
+			formato: _formatoTexto,
+			pagina: idx + 1,
+			posicion: _limitarTexto(Offset(cx - (medida.width / size.width) / 2, cy - (medida.height / size.height) / 2), idx + 1, medida),
+			medida: medida,
+		);
 		setState(() {
-			_paginaTexto = idx + 1;
-			_posicionCorrelativo = _limitarCorrelativo(Offset(cx - (_anchoCorrelativo / size.width) / 2, cy - (_altoCorrelativo / size.height) / 2), idx + 1);
+			_textosColocados = [..._textosColocados, nuevo];
+			_textoSeleccionadoId = nuevo.id;
+			_correlativoCtrl.clear();
 		});
 		_textoDocumentoFocus.requestFocus();
 	}
@@ -1021,6 +1063,12 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 			return;
 		}
 
+		// No se imprimen cuadros que quedaron en blanco.
+		if (_textosColocados.any((t) => t.texto.trim().isEmpty)) {
+			setState(() => _textosColocados = _textosColocados.where((t) => t.texto.trim().isNotEmpty).toList());
+			if (!_haySello && !_hayTexto) return;
+		}
+
 		setState(() => _procesando = true);
 		_detector.pausar();
 
@@ -1040,7 +1088,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 			if (!mounted) return;
 			if (_soloTexto) {
 				if (_anexosPendientes.isNotEmpty || _sesionAnexos != null || _posicionQr != null) throw StateError('Retira los anexos o coloca una firma o visto bueno antes de confirmar.');
-				final bytes = await TextoDocumentoVisual.incorporar(_documentoUnido, _paginaTexto, _posicionCorrelativo!, _correlativoCtrl.text, _formatoTexto, _medidaTexto);
+				final bytes = await TextoDocumentoVisual.incorporar(_documentoUnido, _textosColocados);
 				if (!mounted) return;
 				final guardado = await guardarModificacion(context, bytes, widget.nombreArchivo);
 				if (mounted && guardado) Navigator.of(context).pop(null);
@@ -1106,7 +1154,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 			}
 
 			if (!_documentoYaFirmado) {
-				if ((_foliarDocumento && !yaFirmado) || _posicionCorrelativo != null || _posicionQr != null) {
+				if ((_foliarDocumento && !yaFirmado) || _textosColocados.isNotEmpty || _posicionQr != null) {
 					final docFoliar = sf.PdfDocument(inputBytes: documentoParaFirmar);
 					try {
 					final int total = docFoliar.pages.count;
@@ -1124,7 +1172,9 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 					}
 
 					if (_hayTexto) {
-						await TextoDocumentoVisual.dibujar(docFoliar.pages[_paginaTexto - 1], _posicionCorrelativo!, _correlativoCtrl.text, _formatoTexto, _medidaTexto);
+						for (final t in _textosColocados) {
+							await TextoDocumentoVisual.dibujar(docFoliar.pages[t.pagina - 1], t.posicion, t.texto, t.formato, t.medida);
+						}
 					}
 
 					if (_posicionQr != null && _urlAnexos != null) {
@@ -1309,6 +1359,10 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 														sourceName: widget.nombreArchivo,
 														controller: _pdfController,
 														params: PdfViewerParams(
+															// false = la tecla pasa al campo que se está escribiendo; true = se
+															// descarta; null = comportamiento normal del visor. El espacio nunca
+															// debe desplazar el documento.
+															onKey: (params, key, isRealKeyPress) => _escribiendoTexto ? false : (key == LogicalKeyboardKey.space ? true : null),
 															backgroundColor: context.surfaceGrey,
 															pageDropShadow: BoxShadow(color: (_esWord ? const Color(0xFF185ABD) : const Color(0xFFD32F2F)).withOpacity(0.35), blurRadius: 8, spreadRadius: 1, offset: const Offset(0, 2)),
 															onViewerReady: (document, controller) {
@@ -1316,7 +1370,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 																	_totalPaginas = document.pages.length;
 																	_tamanos = document.pages.map((p) => Size(p.width, p.height)).toList();
 																	if (_posicionPorcentual != null) _posicionPorcentual = _limitar(_posicionPorcentual!, _paginaFirma);
-																	if (_posicionCorrelativo != null) { if (_paginaTexto > _tamanos.length) { _posicionCorrelativo = null; } else { _posicionCorrelativo = _limitarCorrelativo(_posicionCorrelativo!, _paginaTexto); } }
+																	_textosColocados = [for (final t in _textosColocados) if (t.pagina <= _tamanos.length) t.copyWith(posicion: _limitarTexto(t.posicion, t.pagina, t.medida))];
 																	if (_posicionQr != null) _posicionQr = _limitarQr(_posicionQr!, _paginaFirma);
 																});
 															},
@@ -1410,68 +1464,22 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 																	);
 																}
 		
-																if (_hayTexto && page.pageNumber == _paginaTexto) {
-																	final escala = pageRect.width / page.width;
-																	overlays.add(
-																		Positioned(
-																			left: _posicionCorrelativo!.dx * pageRect.width,
-																			top: _posicionCorrelativo!.dy * pageRect.height,
-																			width: _anchoCorrelativo * escala,
-																			height: _altoCorrelativo * escala,
-																			child: TapRegion(
-																				onTapOutside: (_) {
-																					if (_textoDocumentoFocus.hasFocus) _textoDocumentoFocus.unfocus();
-																				},
-																				child: Focus(
-																					focusNode: _textoDocumentoFocus,
-																					onKeyEvent: (node, event) {
-																						if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
-																						if (!_hayTexto || _verificandoFirmas || _procesando || _bloqueoWord || pageRect.width <= 0 || pageRect.height <= 0) return KeyEventResult.ignored;
-																						final key = event.logicalKey;
-																						final Offset delta;
-																						if (key == LogicalKeyboardKey.arrowLeft) {
-																							delta = const Offset(-1, 0);
-																						} else if (key == LogicalKeyboardKey.arrowRight) {
-																							delta = const Offset(1, 0);
-																						} else if (key == LogicalKeyboardKey.arrowUp) {
-																							delta = const Offset(0, -1);
-																						} else if (key == LogicalKeyboardKey.arrowDown) {
-																							delta = const Offset(0, 1);
-																						} else {
-																							return KeyEventResult.ignored;
-																						}
-																						setState(() {
-																							final nuevo = _posicionCorrelativo! + Offset(delta.dx / pageRect.width, delta.dy / pageRect.height);
-																							_posicionCorrelativo = _limitarCorrelativo(nuevo, _paginaTexto);
-																						});
-																						return KeyEventResult.handled;
-																					},
-																					child: GestureDetector(
-																						onTap: _procesando || _bloqueoWord || _verificandoFirmas ? null : () => _textoDocumentoFocus.requestFocus(),
-																						onPanStart: _procesando || _bloqueoWord || _verificandoFirmas ? null : (_) => _textoDocumentoFocus.requestFocus(),
-																						onPanUpdate: _procesando || _bloqueoWord || _verificandoFirmas ? null : (details) {
-																							setState(() {
-																								final nuevo = Offset(_posicionCorrelativo!.dx + details.delta.dx / pageRect.width, _posicionCorrelativo!.dy + details.delta.dy / pageRect.height);
-																								_posicionCorrelativo = _limitarCorrelativo(nuevo, _paginaTexto);
-																							});
-																						},
-																						child: MouseRegion(
-																					cursor: SystemMouseCursors.grab,
-																					child: FittedBox(
-																						fit: BoxFit.fill,
-																						child: TextoDocumentoVisual(
-																							texto: _correlativoCtrl.text,
-																							formato: _formatoTexto,
-																							ancho: _anchoCorrelativo,
-																							alto: _altoCorrelativo,
-																						),
-																					),
-																				),
-																					),
-																				),
-																			),
-																		),
-																	);
+																if (_hayTexto) {
+																	for (final t in _textosColocados.where((t) => t.pagina == page.pageNumber)) {
+																		overlays.add(TextoColocadoOverlay(
+																			key: ValueKey(t.id),
+																			texto: t,
+																			pagina: pageRect.size,
+																			escala: pageRect.width / page.width,
+																			seleccionado: t.id == _textoSeleccionadoId,
+																			bloqueado: _procesando || _bloqueoWord || _verificandoFirmas,
+																			focoSeleccion: _textoDocumentoFocus,
+																			onSeleccionar: () { if (_textoSeleccionadoId != t.id) setState(() => _textoSeleccionadoId = t.id); },
+																			onMover: (delta) => _moverTexto(t.id, delta),
+																			onTextoCambiado: (valor) => _cambiarTexto(t.id, valor),
+																			onVacio: () => _eliminarTexto(t.id),
+																		));
+																	}
 																}
 		
 																if (_urlAnexos != null && _posicionQr != null && page.pageNumber == _paginaFirma) {
@@ -1615,7 +1623,7 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 												),
 		
 												Positioned.fill(
-													child: DragTarget<_ArrastreCorrelativo>(
+													child: DragTarget<String>(
 														onAcceptWithDetails: (details) { if (!_bloqueoWord) _alSoltarCorrelativo(details); },
 														builder: (context, candidateData, rejectedData) {
 															return IgnorePointer(child: Container(color: candidateData.isNotEmpty ? Colors.black.withValues(alpha: 0.05) : Colors.transparent));
@@ -1646,11 +1654,15 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 														children: [
 															BotonAbrirExterno(esWord: _esWord, ruta: widget.rutaArchivoOriginal, habilitado: !_procesando, editarWord: _editarWord, pdfTemporal: _recortado ? _documentoUnido : null),
 															const SizedBox(height: 8),
-															if (!_documentoYaFirmado) BotonRecortar(habilitado: _puedeRecortar, recortado: _recortado, onTap: _recortarDocumento),
-															const SizedBox(height: 8),
+															if (!_documentoYaFirmado) ...[
+																BotonZoom(icono: Icons.text_fields_rounded, tooltip: 'Añadir texto', onTap: () => setState(() { _mostrarTextos = !_mostrarTextos; _mostrarNotas = false; })),
+																const SizedBox(height: 8),
+																BotonRecortar(habilitado: _puedeRecortar, recortado: _recortado, onTap: _recortarDocumento),
+																const SizedBox(height: 8),
+															],
 															BotonImprimir(bytes: _documentoUnido, habilitado: !_procesando && !_bloqueoWord),
 															const SizedBox(height: 8),
-															BotonZoom(icono: Icons.sticky_note_2_outlined, tooltip: 'Notas', onTap: () { setState(() => _mostrarNotas = !_mostrarNotas); if (_mostrarNotas && !_guardandoNota) _cargarNotas(); }),
+															BotonZoom(icono: Icons.sticky_note_2_outlined, tooltip: 'Notas', onTap: () { setState(() { _mostrarNotas = !_mostrarNotas; _mostrarTextos = false; }); if (_mostrarNotas && !_guardandoNota) _cargarNotas(); }),
 															const SizedBox(height: 8),
 															BotonZoom(icono: Icons.add_rounded, tooltip: 'Acercar', onTap: () { if (_pdfController.isReady) _pdfController.zoomUp(); }),
 															const SizedBox(height: 8),
@@ -1828,71 +1840,6 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 														onChanged: (val) { setState(() => _cargoSeleccionado = val); },
 													),
 												],
-												if (!_documentoYaFirmado) ...[
-													const SizedBox(height: 16),
-													TextFieldTapRegion(
-														child: Container(
-															padding: const EdgeInsets.all(12),
-															decoration: BoxDecoration(color: context.surfaceGrey, borderRadius: BorderRadius.circular(context.radiusMd), border: Border.all(color: context.borderColor)),
-															child: Column(
-																crossAxisAlignment: CrossAxisAlignment.start,
-																children: [
-																	Row(
-																		mainAxisAlignment: MainAxisAlignment.spaceBetween,
-																		children: [
-																			Text('Añadir texto', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: context.textDark)),
-																			Row(children: [
-																				if (_correlativoCtrl.text.isNotEmpty)
-																					IconButton(
-																						onPressed: () { setState(() { _correlativoCtrl.clear(); _posicionCorrelativo = null; }); },
-																						icon: const Icon(Icons.close_rounded, size: 18, color: Colors.red),
-																						padding: EdgeInsets.zero,
-																						constraints: const BoxConstraints(),
-																						tooltip: 'Quitar texto',
-																					),
-																				const SizedBox(width: 8),
-																			]),
-																		],
-																	),
-																	const SizedBox(height: 8),
-																	if (_correlativoCtrl.text.isNotEmpty)
-																		Center(
-																			child: Draggable<_ArrastreCorrelativo>(
-														data: _ArrastreCorrelativo(_correlativoCtrl.text),
-																				dragAnchorStrategy: (draggable, context, position) => Offset(_anchoCorrelativo / 2, _altoCorrelativo / 2),
-																				feedback: Material(color: Colors.transparent, child: Opacity(opacity: 0.85, child: TextoDocumentoVisual(texto: _correlativoCtrl.text, formato: _formatoTexto, ancho: _anchoCorrelativo, alto: _altoCorrelativo))),
-																				childWhenDragging: Opacity(opacity: 0.3, child: Icon(Icons.drag_indicator, color: context.textGrey)),
-																				child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 220, maxHeight: 150), child: FittedBox(fit: BoxFit.scaleDown, child: TextoDocumentoVisual(texto: _correlativoCtrl.text, formato: _formatoTexto, ancho: _anchoCorrelativo, alto: _altoCorrelativo))),
-																			),
-																		),
-																	const SizedBox(height: 8),
-																	TextField(
-																	key: const ValueKey('entrada_texto_documento'),
-																	focusNode: _textoFocus,
-																		controller: _correlativoCtrl,
-																		maxLines: _textoExpandido ? 5 : 1,
-																		onTap: () {
-																	if (!_textoExpandido) setState(() => _textoExpandido = true);
-																},
-																onTapOutside: (_) {
-																	_textoFocus.unfocus();
-																	if (_textoExpandido && _correlativoCtrl.text.isEmpty) {
-																		setState(() => _textoExpandido = false);
-																	}
-																},
-																		decoration: InputDecoration(hintText: 'Escribe un texto...', filled: true, fillColor: context.surfaceWhite, isDense: true, counterText: '', contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10), border: OutlineInputBorder(borderRadius: BorderRadius.circular(8))),
-																		style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-																		onChanged: (val) { setState(() { if (val.trim().isEmpty) { _posicionCorrelativo = null; } else if (_posicionCorrelativo != null) { _posicionCorrelativo = _limitarCorrelativo(_posicionCorrelativo!, _paginaTexto); } }); },
-																	),
-																	if (_textoExpandido)
-																		FormatoTextoPanel(formato: _formatoTexto, habilitado: !_procesando, onChanged: (formato) {
-																			setState(() { _formatoTexto = formato; if (_posicionCorrelativo != null) _posicionCorrelativo = _limitarCorrelativo(_posicionCorrelativo!, _paginaTexto); });
-																		}),
-																],
-															),
-														),
-													),
-												],
 												const Divider(height: 32),
 												if (_esModoVistoBueno) ...[
 													GestureDetector(
@@ -2022,6 +1969,18 @@ class _EditorFirmaModalState extends State<EditorFirmaModal> {
 						habilitado: widget.rutaArchivoOriginal != null && _hashNotas != null && !_guardandoNota && !_cargandoNotas && !_procesando,
 						puedeArrastrar: !_bloqueoWord, cargando: _cargandoNotas,
 						onCerrar: () => setState(() => _mostrarNotas = false), onEliminar: _ocultarNota, onIrPagina: _irAPagina,
+					)),
+					if (_mostrarTextos) Positioned(top: 12, left: 8, right: 8, bottom: 12, child: TextosFlotante(
+						controller: _correlativoCtrl,
+						formato: _formatoTexto,
+						textos: _textosColocados,
+						habilitado: !_documentoYaFirmado && !_verificandoFirmas && !_procesando,
+						puedeArrastrar: !_bloqueoWord,
+						onFormatoCambiado: (formato) => setState(() => _formatoTexto = formato),
+						onEliminar: _eliminarTexto,
+						onSeleccionar: _seleccionarTexto,
+						onCerrar: () => setState(() => _mostrarTextos = false),
+						medir: _medirNuevoTexto,
 					)),
 					])),
 				],

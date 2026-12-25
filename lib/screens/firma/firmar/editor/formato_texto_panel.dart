@@ -12,11 +12,16 @@ class FormatoTextoPanel extends StatelessWidget {
 	Widget build(BuildContext context) {
 		return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
 			const SizedBox(height: 8),
-			Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
+			Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
 				Expanded(child: DropdownButtonFormField<String>(
 					value: formato.familia,
 					isExpanded: true,
-					decoration: const InputDecoration(labelText: 'Fuente', isDense: true),
+					decoration: const InputDecoration(
+						labelText: 'Fuente',
+						isDense: true,
+						contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+						border: OutlineInputBorder(),
+					),
 					items: const ['Arial Narrow', 'Arial', 'Calibri', 'Times New Roman', 'Verdana', 'Tahoma', 'Courier New', 'Segoe UI'].map((f) => DropdownMenuItem(value: f, child: Text(f, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)))).toList(),
 					onChanged: habilitado ? (v) { if (v != null) onChanged(formato.cambiar(familia: v)); } : null,
 				)),
@@ -32,11 +37,8 @@ class FormatoTextoPanel extends StatelessWidget {
 						labelText: 'pt',
 						floatingLabelAlignment: FloatingLabelAlignment.center,
 						isDense: true,
-						contentPadding: EdgeInsets.symmetric(horizontal: 2, vertical: 8),
-						border: InputBorder.none,
-						enabledBorder: InputBorder.none,
-						focusedBorder: InputBorder.none,
-						disabledBorder: InputBorder.none,
+						contentPadding: EdgeInsets.symmetric(horizontal: 4, vertical: 10),
+						border: OutlineInputBorder(),
 					),
 					onChanged: (v) { final n = double.tryParse(v); if (n != null && n >= 1 && n <= 300) onChanged(formato.cambiar(fuente: n)); },
 				)),
