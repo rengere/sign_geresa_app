@@ -87,7 +87,7 @@ class _VerifyLayoutState extends State<VerifyLayout> {
 								height: 380,
 								titulo: 'Arrastra el documento que deseas verificar',
 								subtitulo: 'o selecciona un archivo PDF',
-								tamanoMaximoMB: 30,
+								tamanoMaximoMB: 100,
 								formatosPermitidos: ['pdf'],
 								onFileDropped: _onArchivoCargado,
 							),
